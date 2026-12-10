@@ -15,9 +15,11 @@ Packed as a program (打包.py: this file in app/, python.org's Python in runtim
 again for exports and file dialogs.
 """
 import argparse
+import array
 import base64
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import re
@@ -398,8 +400,12 @@ def start_export(a):
             m = re.search(r"frame (\d+)/(\d+)", line)
             if m:
                 task["progress"] = int(m.group(1)) / max(1, int(m.group(2)))
-                task["frames"] = [int(m.group(1)), int(m.group(2))]
+                held = task.get("held", 0)      # the film's frames: the page draws the stretch, ffmpeg adds the held ones
+                task["frames"] = [int(m.group(1)) + held, int(m.group(2)) + held]
             else:
+                m = re.match(r"\S+ export .*?, hold first frame \+(\d+) -> ", line)
+                if m:
+                    task["held"] = int(m.group(1))
                 task["lines"].append(line)
                 del task["lines"][:-30]
         rc = State.child.wait()
@@ -415,7 +421,8 @@ def start_export(a):
                 small = os.path.splitext(out)[0] + "_720p.mp4"
                 task["lines"].append(t("另出 720p……"))
                 subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", out, "-vf", "scale=1280:-2:flags=lanczos",
-                                "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "copy", "-movflags", "+faststart", small],
+                                "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "copy",
+                                "-movflags", "+faststart+negative_cts_offsets", "-use_editlist", "0", small],
                                creationflags=NO_WINDOW)
                 task["small"] = small
                 State.made.add(os.path.normcase(small))
@@ -1091,21 +1098,58 @@ class QuietServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+# The AAC encoder puts 1024 samples of its own in front of the sound. An MP4 normally hides them with an edit list,
+# but players that ignore edit lists (YouTube is one) then play the sound 21 ms late at 48 kHz. So the films carry
+# no edit list (for the B-frames' delay either: negative_cts_offsets) and make up for those samples themselves: when
+# the first 1024 samples of the stretch are silent they are cut off; when they are not (a stretch from the middle
+# of a song, a song that starts at once), the first frame is held a little longer and the sound starts later by the
+# rest of that time, so the film is a frame (two at 60 fps) longer than the stretch.
+AAC_DELAY = 1024
+QUIET = 10 ** (-60 / 20)      # "silent": peak at most -60 dBFS
+
+
+def lead_is_quiet(audio, t0):
+    """Whether the first AAC_DELAY samples of the audio from t0 on, at 48 kHz, stay at or below QUIET."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t0:.4f}", "-t", "0.1", "-i", audio,
+                        "-af", f"aresample=48000,atrim=end_sample={AAC_DELAY}", "-c:a", "pcm_f32le", "-f", "f32le", "-"],
+                       capture_output=True, creationflags=NO_WINDOW)
+    if r.returncode != 0:
+        return False
+    return max(map(abs, array.array("f", r.stdout[:len(r.stdout) // 4 * 4])), default=0.0) <= QUIET
+
+
+def lead_hold(fps):
+    """How many frames to hold the first one for, and by how many samples to delay the sound, so that the sound
+    (behind the encoder's AAC_DELAY samples) starts together with the stretch's own first frame."""
+    n = math.ceil(AAC_DELAY * fps / 48000)
+    return n, round(n * 48000 / fps) - AAC_DELAY
+
+
 def start_ffmpeg(a):
     out = State.export_args["out"]
     w, h, fps = a["w"], a["h"], a["fps"]
     t0, t1 = a["from"], a["to"]
     audio = asset_path(State.project["audio"])
+    if lead_is_quiet(audio, t0):
+        hold, af, lead = 0, f"aresample=48000,atrim=start_sample={AAC_DELAY}", f"first {AAC_DELAY} samples cut"
+    else:
+        hold, delay = lead_hold(fps)
+        af, lead = f"aresample=48000,adelay={delay}S:all=1", f"hold first frame +{hold}"
+    # the sound starts AAC_DELAY samples in, where it plays in the film: the encoder's samples then sit at 0 and not
+    # before it, and -shortest ends the picture where the sound really ends, as it did with an edit list
+    af += f",asetpts=PTS-STARTPTS+{AAC_DELAY}/SR/TB"
     cmd = ["ffmpeg", "-y", "-v", "error",
            "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{w}x{h}", "-framerate", str(fps), "-i", "-",
            "-ss", f"{t0:.4f}", "-t", f"{t1 - t0:.4f}", "-i", audio,
            "-map", "0:v", "-map", "1:a",
            "-vf", "vflip,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,format=yuv420p,"
-           "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
+           "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv" + (f",tpad=start={hold}:start_mode=clone" if hold else ""),
+           "-af", af,
            "-c:v", "libx264", "-preset", "slow", "-crf", "17",
            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
-           "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-shortest", "-movflags", "+faststart", "-f", "mp4", out]
-    log(f"export {w}x{h}@{fps} {t0:.2f}-{t1:.2f}s -> {out}")
+           "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-shortest",
+           "-movflags", "+faststart+negative_cts_offsets", "-use_editlist", "0", "-f", "mp4", out]
+    log(f"export {w}x{h}@{fps} {t0:.2f}-{t1:.2f}s, {lead} -> {out}")
     State.ffmpeg = subprocess.Popen(cmd, stdin=subprocess.PIPE, creationflags=NO_WINDOW)
 
 

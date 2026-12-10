@@ -11,8 +11,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("声声入画")]
 [assembly: AssemblyDescription("把一首歌的分轨做成一整张会动的画")]
 [assembly: AssemblyProduct("声声入画")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 static class Starter
 {
