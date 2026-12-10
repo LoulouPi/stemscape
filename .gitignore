@@ -1,0 +1,6 @@
+__pycache__/
+*.features.json
+出/
+本机/
+发行/
+ffmpeg/

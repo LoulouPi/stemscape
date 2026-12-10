@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// 挑效果的面板：每样一张卡，卡上是拿这首歌自己的分析画出来的样子；点一张，右边放大、照这首歌循环着动；
+// 有几种「样子」的在右边挑；按「加上」（或双击卡片、回车）才放进画面。
+// 预览用一个单独的 Scene（同一套画面引擎、1920×1080 画，缩小贴到卡上），只在面板开着时画。
+import { Scene } from "./scene.js";
+import { EFFECTS } from "./schema.js";
+import { h } from "./ui.js";
+
+const GROUPS = [
+  ["背景", "画面最底下那层：天和地", ["sky", "floor"]],
+  ["画面中间", "跟着旋律、和弦、鼓在画面里动的主角", ["ring", "stars", "beams", "lightning"]],
+  ["跟着每一下", "一下一下的小动作，给鼓、拍手、哔声这类", ["sparks", "glints", "beep"]],
+  ["大动作", "整个画面一起动，给一首里只响几下的声音", ["impact", "glitch"]],
+  ["字和图", "歌词、歌名卡、你的图、弹琴的片子", ["lyrics", "title", "image", "panel"]],
+];
+const LOOP = 4;                       // 大预览循环几秒
+const TW = 384, TH = 216;             // 卡片缩略图的像素
+const BW = 880, BH = 495;             // 大预览的像素
+
+let PV = null;                        // { scene, cv }：预览用的那个画面，整个编辑器只开一个（WebGL 画布有数量上限）
+
+export const styleParam = (type) => (EFFECTS[type]?.params || []).find((p) => p.kind === "style") || null;
+export const styleName = (c) => {
+  const sp = styleParam(c.type);
+  if (!sp) return "";
+  const o = sp.options.find((x) => x[0] === (c.style || sp.def));
+  return o ? o[1] : "";
+};
+
+function trackKeys(type) { return (EFFECTS[type]?.params || []).filter((p) => p.kind === "track" || p.kind === "tracks"); }
+
+// 这一样跟着的分轨在这首歌里哪 4 秒最热闹（照响度加起来最大的那段）
+function busiest(F, names) {
+  const fps = F.fps, n = Math.round(LOOP * fps);
+  let best = -1, at = 0;
+  for (const name of names) {
+    const env = F.tracks[name]?.env;
+    if (!env || env.length <= n) continue;
+    let s = 0;
+    for (let i = 0; i < n; i++) s += env[i];
+    for (let i = n; i < env.length; i++) {
+      s += env[i] - env[i - n];
+      if (s > best) { best = s; at = (i - n + 1) / fps; }
+    }
+  }
+  if (best < 0) {   // 没跟分轨的：照整首最响的那段
+    const e = F.mix.energy || F.mix.env;
+    let m = -1;
+    for (let i = 0; i < e.length; i += 10) if (e[i] > m) { m = e[i]; at = i / fps; }
+    at = Math.max(0, at - LOOP / 2);
+  }
+  return Math.max(0, Math.min(at, F.duration - LOOP - 0.1));
+}
+
+export function openFxPicker(ctx) {
+  // ctx: { P, features, assets, lyrics, key, track, suggest(type) -> cfg, standIn(type) -> 拿来演示的分轨名, backdrop(type) -> [cfg], count(type), onAdd(type, cfg), colorOf(name) }
+  document.getElementById("fxpick")?.remove();
+  if (!PV) {
+    const cv = document.createElement("canvas");
+    PV = { cv, key: ctx.key, scene: new Scene({ width: 1920, height: 1080, fps: 30, elements: [] }, ctx.features, ctx.assets, cv, (m) => console.warn("预览", m)) };
+  }
+  const sc = PV.scene;
+  // 换了项目、改了颜色和分段、换了画风、换了歌词：每回打开照现在的来。
+  // 每段的镜头、转场不带：卡片上要看的是这一样本身，镜头一放大一歪，东西就挪出小框了。每段挑的画风、样子也不带：卡片都照
+  // 整首的画风、卡上那个样子画
+  if (PV.key !== ctx.key) { sc.setFeatures(ctx.features); PV.key = ctx.key; }
+  const sections = (ctx.P.sections || []).map(({ shot, wipe, look, style, ...s }) => s);
+  // 光晕散多远没写的，照这首歌算（跟画风、看这首歌里有没有写打击感的），不照卡上那几样重算
+  const post = { ...(ctx.P.post || {}), tail: ctx.P.post?.tail ?? Scene.prototype.tailDef.call({ P: ctx.P }) };
+  Object.assign(sc.P, { palettes: ctx.P.palettes, sections, post, fonts: ctx.P.fonts, look: ctx.P.look, palFade: ctx.P.palFade, title: ctx.P.title, elements: [] });
+  sc.applyGlobals();
+  sc.assets = ctx.assets; sc.ctx.images = ctx.assets.images; sc.ctx.videos = ctx.assets.videos;
+  sc.setLyrics(ctx.lyrics || []);
+  const F = sc.F;
+
+  const types = Object.keys(EFFECTS).filter((ty) => !ctx.track || trackKeys(ty).length);
+  const groups = GROUPS.map(([name, desc, list]) => [name, desc, list.filter((ty) => types.includes(ty))]).filter((g) => g[2].length);
+  const rest = types.filter((ty) => !GROUPS.some((g) => g[2].includes(ty)));
+  if (rest.length) groups.push(["别的", "", rest]);
+
+  const st = { sel: null, style: {}, cfg: {}, t0: {}, open: true, raf: 0, start: performance.now(), cards: {} };
+  // 这一样拿来预览、加进去用的设置：照猜的分轨配好；预览时没猜到的分轨拿最热闹的一条顶上
+  const cfgOf = (ty) => {
+    if (!st.cfg[ty]) {
+      const cfg = ctx.suggest(ty) || {};
+      const demo = { ...cfg };
+      for (const p of trackKeys(ty).slice(0, 1)) if (demo[p.key] == null || (Array.isArray(demo[p.key]) && !demo[p.key].length)) {
+        const s = ctx.standIn(ty);
+        if (s) demo[p.key] = p.kind === "tracks" ? [s] : s;
+      }
+      if (ty === "image" && !demo.src && ctx.imageSrc) demo.src = ctx.imageSrc;   // 项目里已经有图的，拿它演示
+      const names = trackKeys(ty).flatMap((p) => [].concat(demo[p.key] || []));
+      st.cfg[ty] = { cfg, demo, names };
+      st.t0[ty] = ty === "title" ? 0 : ty === "lyrics" && ctx.lyrics?.length ? lyricStart(ctx.lyrics) : busiest(F, names.slice(0, 1));   // 歌名卡在片头
+    }
+    return st.cfg[ty];
+  };
+  const withStyle = (ty, cfg) => {
+    const sp = styleParam(ty), s = st.style[ty];
+    return sp && s && s !== sp.def ? { ...cfg, style: s } : { ...cfg };
+  };
+  const sceneFor = (ty) => [...ctx.backdrop(ty), { type: ty, ...withStyle(ty, cfgOf(ty).demo) }];
+
+  // ---- 画面
+  const big = h("canvas", { width: BW, height: BH });
+  const side = h("div", { class: "side" });
+  const grid = h("div", { class: "grid" });
+  const close = () => { st.open = false; cancelAnimationFrame(st.raf); box.remove(); document.removeEventListener("keydown", onKey, true); };
+  const add = (ty) => { close(); ctx.onAdd(ty, withStyle(ty, cfgOf(ty).cfg)); };
+  const onKey = (e) => {
+    if (e.code === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    else if ((e.code === "Enter" || e.code === "NumpadEnter") && st.sel) { e.preventDefault(); e.stopPropagation(); add(st.sel); }
+  };
+
+  for (const [name, desc, list] of groups) {
+    grid.append(h("div", { class: "grp" }, h("h4", {}, name, desc ? h("small", {}, desc) : null),
+      h("div", { class: "cards" }, list.map((ty) => {
+        const E = EFFECTS[ty], sp = styleParam(ty), n = ctx.count(ty), fit = ctx.track && ctx.suits(ty);
+        const cv = h("canvas", { width: TW, height: TH });
+        const card = h("button", { class: "fxc" + (fit ? " fit" : ""), title: "点一下在右边看大的；双击直接加上", onclick: () => pick(ty), ondblclick: () => add(ty) },
+          h("div", { class: "th" }, cv, fit ? h("span", { class: "fitb" }, "适合") : null, sp ? h("span", { class: "many" }, `${sp.options.length} 种样子`) : null),
+          h("div", { class: "nm" }, E.name, n ? h("small", {}, `画面里有 ${n} 个`) : null),
+          h("div", { class: "ds" }, E.desc));
+        st.cards[ty] = { card, cv, drawn: false };
+        return card;
+      }))));
+  }
+
+  const title = ctx.track ? h("span", {}, "给「", h("b", { style: `color:${ctx.colorOf(ctx.track)}` }, ctx.track), "」加一样效果") : "加一样效果";
+  const box = h("div", { id: "fxpick", onclick: close },
+    h("div", { class: "card fxp", onclick: (e) => e.stopPropagation() },
+      h("div", { class: "hd" }, h("h2", {}, title),
+        h("small", {}, "卡片上就是这首歌放进去的样子；点一张在右边放大看，双击或按「加上」放进画面"),
+        h("span", { class: "sp" }), h("button", { class: "ghost", title: "关上（Esc）", onclick: close }, "✕")),
+      grid, side));
+  document.body.append(box);
+  document.addEventListener("keydown", onKey, true);
+
+  function pick(ty) {
+    st.sel = ty; st.start = performance.now();
+    for (const [k, c] of Object.entries(st.cards)) c.card.classList.toggle("on", k === ty);
+    const E = EFFECTS[ty], sp = styleParam(ty), info = cfgOf(ty);
+    const follows = trackKeys(ty).map((p) => [p, [].concat(info.cfg[p.key] || [])]).filter(([, v]) => v.length);
+    const demoOnly = !follows.length && info.names.length;
+    side.replaceChildren(...[
+      big,
+      h("h3", {}, E.name),
+      h("p", { class: "desc" }, E.desc),
+      sp ? h("div", { class: "styles" }, h("div", { class: "lab" }, "样子"), sp.options.map(([id, nm, ds]) => h("button", {
+        class: (st.style[ty] || sp.def) === id ? "on" : "", title: ds || "",
+        onclick: () => { st.style[ty] = id; st.cards[ty].drawn = false; pick(ty); },
+      }, nm, ds ? h("small", {}, ds) : null))) : null,
+      follows.length
+        ? h("div", { class: "follow" }, follows.map(([p, v]) => h("div", {}, `${p.label}：`, v.map((n, i) => [i ? "、" : "", h("b", { style: `color:${ctx.colorOf(n)}` }, n)]))))
+        : h("div", { class: "follow" }, demoOnly ? `这首歌里没找到它最适合跟的那类分轨，预览先拿「${info.names[0]}」演示；加上以后在右边挑跟哪条。` : "不跟分轨。"),
+      ty === "image" && !info.cfg.src ? h("p", { class: "hint" }, info.demo.src ? "预览借了项目里已有的那张图；加上以后在右边「图」那里放你要的图。" : "加上以后在右边「图」那里放一张透明底的图。") : null,
+      h("div", { class: "acts" }, h("button", { onclick: close }, "算了"), h("button", { class: "hot", onclick: () => add(ty) }, "加上")),
+    ].filter(Boolean));   // replaceChildren 见到 null 会写成「null」
+    sc.P.elements = sceneFor(ty); sc.rebuildAll();
+  }
+
+  // 卡片缩略图一帧画一张，不一下卡住；大预览每帧照循环的时刻画
+  const queue = groups.flatMap((g) => g[2]);
+  const tick = () => {
+    if (!st.open) return;
+    const next = queue.find((ty) => !st.cards[ty].drawn);
+    if (next) {
+      const t = st.t0[next] ?? (cfgOf(next), st.t0[next]);
+      sc.P.elements = sceneFor(next); sc.rebuildAll();
+      sc.render(t + thumbAt(F, cfgOf(next).names[0], t));
+      const c = st.cards[next];
+      c.cv.getContext("2d").drawImage(PV.cv, 0, 0, TW, TH);
+      c.drawn = true; c.card.classList.add("ready");
+      if (st.sel) { sc.P.elements = sceneFor(st.sel); sc.rebuildAll(); }
+    }
+    if (st.sel) {
+      const t = st.t0[st.sel] + ((performance.now() - st.start) / 1000) % LOOP;
+      sc.render(t);
+      big.getContext("2d").drawImage(PV.cv, 0, 0, BW, BH);
+    }
+    st.raf = requestAnimationFrame(tick);
+  };
+  pick(ctx.first && types.includes(ctx.first) ? ctx.first : (ctx.track && queue.find((ty) => ctx.suits(ty))) || queue[0]);
+  st.raf = requestAnimationFrame(tick);
+}
+
+// 缩略图在循环里哪一刻截：跟着的那条轨在这 4 秒里第一下响过之后一点点（火花、闪电这类正炸开）
+function thumbAt(F, name, t0) {
+  const evs = name ? F.events(name) : [];
+  const e = evs.find((x) => x.t > t0 + 0.8 && x.t < t0 + LOOP - 0.3);
+  return e ? e.t - t0 + 0.07 : LOOP / 2;
+}
+function lyricStart(lines) {
+  const L = lines.find((l) => l.t > 20) || lines[0];
+  return Math.max(0, L.t - 0.5);
+}

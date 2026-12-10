@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>声声入画</title>
+<script>window.界面 = /*界面*/null; document.documentElement.dataset.theme = window.界面 || (() => { try { return localStorage.getItem("分轨可视化.界面"); } catch (e) { return null; } })() || "jelly";</script>   <!-- the server fills in 设置.json's 界面, so the page starts in it; the old localStorage value until theme.js moves it over -->
+<link rel="stylesheet" href="/web/editor.css">
+<link rel="icon" href="/web/图标.png">
+<script>try { new EventSource("/api/alive"); } catch (e) {}</script>   <!-- tells the program this window is still open -->
+</head>
+<body>
+<div id="fxbg"><i></i><i></i><i></i></div>
+<header id="top">
+  <b class="logo"><img src="/web/图标.png" alt="">声声入画</b>
+  <span id="ptitle"></span><span id="dirty" hidden>● 没存</span>
+  <span class="sp"></span>
+  <button id="pill" class="pill" hidden></button>
+  <button id="bTheme" class="ghost" title="换界面的颜色（出来的视频不受影响）"></button>
+  <span class="sep"></span>
+  <button id="bHome" title="打开别的项目、新建一个">项目</button>
+  <button id="bUndo" title="撤销（Ctrl+Z）">↶</button>
+  <button id="bRedo" title="重做（Ctrl+Y）">↷</button>
+  <button id="bSave" title="存（Ctrl+S）">存</button>
+  <button id="bExport" class="hot">出视频</button>
+</header>
+<main id="main">
+  <aside id="left">
+    <div class="ph"><b>分轨</b><small id="ntr"></small><span class="sp"></span><button id="bAddTrack" class="small" title="加一条分轨">+ 加一条</button></div>
+    <div id="banner" hidden></div>
+    <div id="tracks"></div>
+  </aside>
+  <section id="center">
+    <div id="stage">
+      <canvas id="view"></canvas>
+      <div id="ov" hidden><span id="ovl"></span><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div>
+    </div>
+    <div id="transport">
+      <button id="bPlay" title="播放 / 暂停（空格）">▶</button>
+      <span id="time">0:00.0</span>
+      <canvas id="tl" title="点或拖着跳到那里"></canvas>
+    </div>
+    <div id="keys">空格 播放暂停 · ←→ 跳 5 秒（按住 Shift 跳 1 秒）· Ctrl+S 存 · Ctrl+Z 撤销 · 画面上的框拖着摆、拖角改大小 · 点左边一条分轨把它挑出来</div>
+  </section>
+  <aside id="right">
+    <nav id="tabs">
+      <button data-tab="guide">跟着搭</button><button data-tab="fx">效果</button><button data-tab="col">颜色和分段</button><button data-tab="lyr">歌词</button><button data-tab="all">整体</button>
+    </nav>
+    <div id="pane"></div>
+  </aside>
+</main>
+<div id="home" hidden></div>
+<div id="wizard" hidden></div>
+<div id="modal" hidden><div class="card" id="mcard"></div></div>
+<div id="menu" hidden></div>
+<div id="toast"></div>
+<audio id="audio" preload="auto"></audio>
+<script type="module" src="/web/editor.js"></script>
+</body>
+</html>
