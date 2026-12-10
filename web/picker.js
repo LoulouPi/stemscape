@@ -5,13 +5,14 @@
 import { Scene } from "./scene.js";
 import { EFFECTS } from "./schema.js";
 import { h } from "./ui.js";
+import { t, tNodes } from "./i18n.js";
 
 const GROUPS = [
-  ["背景", "画面最底下那层：天和地", ["sky", "floor"]],
-  ["画面中间", "跟着旋律、和弦、鼓在画面里动的主角", ["ring", "stars", "beams", "lightning"]],
-  ["跟着每一下", "一下一下的小动作，给鼓、拍手、哔声这类", ["sparks", "glints", "beep"]],
-  ["大动作", "整个画面一起动，给一首里只响几下的声音", ["impact", "glitch"]],
-  ["字和图", "歌词、歌名卡、你的图、弹琴的片子", ["lyrics", "title", "image", "panel"]],
+  [t("背景"), t("画面最底下那层：天和地"), ["sky", "floor"]],
+  [t("画面中间"), t("跟着旋律、和弦、鼓在画面里动的主角"), ["ring", "stars", "beams", "lightning"]],
+  [t("跟着每一下"), t("一下一下的小动作，给鼓、拍手、哔声这类"), ["sparks", "glints", "beep"]],
+  [t("大动作"), t("整个画面一起动，给一首里只响几下的声音"), ["impact", "glitch"]],
+  [t("字和图"), t("歌词、歌名卡、你的图、弹琴的片子"), ["lyrics", "title", "image", "panel"]],
 ];
 const LOOP = 4;                       // 大预览循环几秒
 const TW = 384, TH = 216;             // 卡片缩略图的像素
@@ -76,7 +77,7 @@ export function openFxPicker(ctx) {
   const types = Object.keys(EFFECTS).filter((ty) => !ctx.track || trackKeys(ty).length);
   const groups = GROUPS.map(([name, desc, list]) => [name, desc, list.filter((ty) => types.includes(ty))]).filter((g) => g[2].length);
   const rest = types.filter((ty) => !GROUPS.some((g) => g[2].includes(ty)));
-  if (rest.length) groups.push(["别的", "", rest]);
+  if (rest.length) groups.push([t("别的"), "", rest]);
 
   const st = { sel: null, style: {}, cfg: {}, t0: {}, open: true, raf: 0, start: performance.now(), cards: {} };
   // 这一样拿来预览、加进去用的设置：照猜的分轨配好；预览时没猜到的分轨拿最热闹的一条顶上
@@ -117,21 +118,21 @@ export function openFxPicker(ctx) {
       h("div", { class: "cards" }, list.map((ty) => {
         const E = EFFECTS[ty], sp = styleParam(ty), n = ctx.count(ty), fit = ctx.track && ctx.suits(ty);
         const cv = h("canvas", { width: TW, height: TH });
-        const card = h("button", { class: "fxc" + (fit ? " fit" : ""), title: "点一下在右边看大的；双击直接加上", onclick: () => pick(ty), ondblclick: () => add(ty) },
-          h("div", { class: "th" }, cv, fit ? h("span", { class: "fitb" }, "适合") : null, sp ? h("span", { class: "many" }, `${sp.options.length} 种样子`) : null),
-          h("div", { class: "nm" }, E.name, n ? h("small", {}, `画面里有 ${n} 个`) : null),
+        const card = h("button", { class: "fxc" + (fit ? " fit" : ""), title: t("点一下在右边看大的；双击直接加上"), onclick: () => pick(ty), ondblclick: () => add(ty) },
+          h("div", { class: "th" }, cv, fit ? h("span", { class: "fitb" }, t("适合")) : null, sp ? h("span", { class: "many" }, t("{n} 种样子", { n: sp.options.length })) : null),
+          h("div", { class: "nm" }, E.name, n ? h("small", {}, t("画面里有 {n} 个", { n })) : null),
           h("div", { class: "ds" }, E.desc));
         st.cards[ty] = { card, cv, drawn: false };
         return card;
       }))));
   }
 
-  const title = ctx.track ? h("span", {}, "给「", h("b", { style: `color:${ctx.colorOf(ctx.track)}` }, ctx.track), "」加一样效果") : "加一样效果";
+  const title = ctx.track ? h("span", {}, tNodes("给「{track}」加一样效果", { track: h("b", { style: `color:${ctx.colorOf(ctx.track)}` }, ctx.track) })) : t("加一样效果");
   const box = h("div", { id: "fxpick", onclick: close },
     h("div", { class: "card fxp", onclick: (e) => e.stopPropagation() },
       h("div", { class: "hd" }, h("h2", {}, title),
-        h("small", {}, "卡片上就是这首歌放进去的样子；点一张在右边放大看，双击或按「加上」放进画面"),
-        h("span", { class: "sp" }), h("button", { class: "ghost", title: "关上（Esc）", onclick: close }, "✕")),
+        h("small", {}, t("卡片上就是这首歌放进去的样子；点一张在右边放大看，双击或按「加上」放进画面")),
+        h("span", { class: "sp" }), h("button", { class: "ghost", title: t("关上（Esc）"), onclick: close }, "✕")),
       grid, side));
   document.body.append(box);
   document.addEventListener("keydown", onKey, true);
@@ -146,15 +147,15 @@ export function openFxPicker(ctx) {
       big,
       h("h3", {}, E.name),
       h("p", { class: "desc" }, E.desc),
-      sp ? h("div", { class: "styles" }, h("div", { class: "lab" }, "样子"), sp.options.map(([id, nm, ds]) => h("button", {
+      sp ? h("div", { class: "styles" }, h("div", { class: "lab" }, t("样子")), sp.options.map(([id, nm, ds]) => h("button", {
         class: (st.style[ty] || sp.def) === id ? "on" : "", title: ds || "",
         onclick: () => { st.style[ty] = id; st.cards[ty].drawn = false; pick(ty); },
       }, nm, ds ? h("small", {}, ds) : null))) : null,
       follows.length
-        ? h("div", { class: "follow" }, follows.map(([p, v]) => h("div", {}, `${p.label}：`, v.map((n, i) => [i ? "、" : "", h("b", { style: `color:${ctx.colorOf(n)}` }, n)]))))
-        : h("div", { class: "follow" }, demoOnly ? `这首歌里没找到它最适合跟的那类分轨，预览先拿「${info.names[0]}」演示；加上以后在右边挑跟哪条。` : "不跟分轨。"),
-      ty === "image" && !info.cfg.src ? h("p", { class: "hint" }, info.demo.src ? "预览借了项目里已有的那张图；加上以后在右边「图」那里放你要的图。" : "加上以后在右边「图」那里放一张透明底的图。") : null,
-      h("div", { class: "acts" }, h("button", { onclick: close }, "算了"), h("button", { class: "hot", onclick: () => add(ty) }, "加上")),
+        ? h("div", { class: "follow" }, follows.map(([p, v]) => h("div", {}, t("{label}：", { label: p.label }), v.map((n, i) => [i ? t("、") : "", h("b", { style: `color:${ctx.colorOf(n)}` }, n)]))))
+        : h("div", { class: "follow" }, demoOnly ? t("这首歌里没找到它最适合跟的那类分轨，预览先拿「{name}」演示；加上以后在右边挑跟哪条。", { name: info.names[0] }) : t("不跟分轨。")),
+      ty === "image" && !info.cfg.src ? h("p", { class: "hint" }, info.demo.src ? t("预览借了项目里已有的那张图；加上以后在右边「图」那里放你要的图。") : t("加上以后在右边「图」那里放一张透明底的图。")) : null,
+      h("div", { class: "acts" }, h("button", { onclick: close }, t("算了")), h("button", { class: "hot", onclick: () => add(ty) }, t("加上"))),
     ].filter(Boolean));   // replaceChildren 见到 null 会写成「null」
     sc.P.elements = sceneFor(ty); sc.rebuildAll();
   }

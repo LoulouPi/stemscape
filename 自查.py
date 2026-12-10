@@ -7,6 +7,7 @@
                                                        量大闪、鼓点那帧变了的面积、平时变了的面积、平均亮度
     python 自查.py 来路                                 改了 server.py 跑一回：本地服务只认自己的页面，别的网页发来的都得拦
     python 自查.py 示例                                 改了 示例\\铃儿响叮当.py 跑一回：首页的示例歌出两遍一样、声音不破、谱和项目对得上
+    python 自查.py 英文                                 改了界面上的字跑一回：漏包 t() 的、英文表缺的多的、占位写错的、t 被局部变量遮住的
 
 基准（每张静帧像素的 sha256）在 本机/自查基准.json，图在 本机/自查基准/<组名>/；
 打击感 0 的组逐字节比，开了抗锯齿的组（打击感 1、漫画块示例）每个像素差 ≤1 算一样（AA_TOL）。
@@ -14,6 +15,7 @@
 要 numpy、Pillow；出静帧走 server.py --shots（无头 Edge/Chrome）。
 """
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -23,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from html.parser import HTMLParser
 
 import numpy as np
 
@@ -81,7 +84,7 @@ def missing_styles():
     for m in re.finditer(r"^  (\w+): \{(.*?)^  \},", src, re.M | re.S):
         s = re.search(r'sty\("(\w+)", \[(.*?)\]\),', m.group(2), re.S)
         if s:
-            found += [(m.group(1), o) for o in re.findall(r'\["(\w+)", "', s.group(2)) if o != s.group(1)]
+            found += [(m.group(1), o) for o in re.findall(r'\["(\w+)", (?:t\()?"', s.group(2)) if o != s.group(1)]
     return [x for x in found if x not in STYLES]
 
 
@@ -508,10 +511,487 @@ def cmd_demo():
     return 1 if bad else 0
 
 
+# ---------------------------------------------------------------- 英文界面：漏翻的、表对不上的、占位和翻译函数写错的
+# 界面上给人看的字都过 t()（web/i18n.js、i18n.py）：中文原文当键，英文在 web/lang/en.json。「自查.py 英文」查五样：
+#   1. 代码里（去掉注释）带汉字或全角标点、又没当 t() 第一个参数的字串：照 I18N_KEEP 的理由放过，剩下的就是漏翻的
+#   2. 用到的键（代码里包了的 + editor.html、index.html 里 tDom 会翻的字）跟英文表比：缺英文的、表里用不上的
+#   3. 英文表本身：空的、还带汉字的、占位跟键不一样的
+#   4. t("…{x}…", { x }) 的占位跟给的名字对不上：键里有、没给的，屏幕上露出 {x}；给了、键里没有的，多半写错了名字
+#   5. 翻译函数被同名的局部变量遮住：只在走到那一处才报错（Python 是 UnboundLocalError，JS 是 t is not a function），
+#      语法检查、静帧比都查不出
+I18N_PY = ["server.py", "analyze.py", "midi.py", "lyrics.py", "i18n.py", "示例/铃儿响叮当.py"]   # 造示例.py 是自查的基准，跟自查.py、打包.py 一样不翻
+I18N_HTML = ["web/editor.html", "web/index.html"]
+HAN = re.compile(r"[㐀-鿿]")
+WIDE = re.compile(r"[　-〿＀-￯]")   # 、。「」《》，：（）？！ 这些
+PLACE = re.compile(r"\{(\w+)\}")
+ROLE_WORDS = "底鼓|军鼓|拍手|踩镲|镲|沙锤|超低|贝斯|低音|吉他|失真|喊|主唱|人声|唱|和声|铺底|弦乐|长和弦|氛围|钢琴|电钢|和弦|风琴|八音盒|钟琴|旋律|琶音|笛|重击|效果|哔|心跳|发条|钟表|切碎"
+# 带汉字却不过 t() 的字串，各有理由：(文件或 *, 整个字串的正则, 理由)。新加的不过 t() 的字，在这里补一行理由
+I18N_KEEP = [
+    ("*", r".*\.(json|txt|ico|png|jpg|mp4|wav|mid|py)|/web/图标\.png|\.传到一半|示例 铃儿响叮当|示例|本机|窗口|字体|声声入画|分轨可视化|分轨|素材|谱|整首|出|分轨/\{…\}\.wav|素材/",
+     "文件名、夹名（内部 id；分轨/素材/谱/整首 新建时另照 SUBDIR_EN 起英文名）"),
+    ("server.py", r"/\*(界面|语言)\*/(null)?", "editor.html 里给服务填值的记号"),
+    ("i18n.py", r"〔.*〕\$", "认键末尾〔说明〕的正则"),
+    ("*", r"项目放在|默认放在|界面|分轨可视化\.界面|声声入画\.效果列表高", "设置.json 的键、localStorage 的键"),
+    ("*", r"乐器|名|音|鼓", "谱 JSON 的键"),
+    ("server.py", ROLE_WORDS, "按文件名猜分轨是什么的关键词（中文文件名也要认，英文的另有）"),
+    ("server.py", r"不是 jpg", "只进运行记录（给我们查错看的）"),
+    ("web/elements.js", r".*", "排歌词用的标点表（中英标点都认）"),
+    ("web/picker.js", r"预览", "只进浏览器控制台"),
+    ("web/theme.js", r"中文|界面换成英文（English）", "换语言钮：英文界面上的钮名、中文界面上的提示，本来就是中文"),
+    ("web/wizard.js", r"新歌", "认没改过名的新歌（跟 t(\"新歌\") 两样都认，中文建的项目换了英文也认）"),
+    ("lyrics.py", r".*", "认歌词文件里的署名行、「纯音乐」（中文歌词文件的内容）"),
+    ("示例/铃儿响叮当.py", r".*", "示例中文那份的内容（轨名、段名、中文词；英文那份另有一套）和命令行自己跑时打的字"),
+]
+
+
+def i18n_kept(rel, s):
+    for f, pat, why in I18N_KEEP:
+        if (f == rel or f == "*") and re.fullmatch(pat, s, re.S):
+            return why
+    return None
+
+
+def js_scan(src):
+    """JS 源码里的字串 [(位置, 字, 种类)]（种类 str 引号、tpl 模板的一截静态字、re 正则），和把注释、字串里的字都换成空格的
+    「只剩代码」那份（位置、换行不变；模板里 ${…} 的代码留着）"""
+    ops, kw = set("(,=:[!&|?{};+-*%<>~^"), {"return", "typeof", "case", "of", "in", "else", "void", "delete", "throw", "new", "do"}
+    out, blank, i, n = [], [], 0, len(src)
+    stack, depth, prev, word = [], 0, "", ""
+    while i < n:
+        c = src[i]
+        if src.startswith("//", i) or src.startswith("/*", i):
+            j = src.find("\n", i) if src[i + 1] == "/" else src.find("*/", i + 2) + 2
+            j = n if j < 2 else j
+            blank.append((i, j))
+            i = j
+            continue
+        if c in "\"'":
+            j = i + 1
+            while src[j] != c:
+                j += 2 if src[j] == "\\" else 1
+            out.append((i, src[i + 1:j], "str"))
+            blank.append((i + 1, j))
+            i, prev, word = j + 1, "a", ""
+            continue
+        if c == "`" or (c == "}" and stack and stack[-1] == depth):
+            if c == "}":
+                stack.pop()
+            j = i + 1
+            while True:
+                if src[j] == "\\":
+                    j += 2
+                    continue
+                if src[j] == "`" or src.startswith("${", j):
+                    out.append((i, src[i + 1:j], "tpl"))
+                    blank.append((i + 1, j))
+                    if src[j] == "`":
+                        i = j + 1
+                        prev = "a"
+                    else:
+                        stack.append(depth)
+                        i, prev = j + 2, "("
+                    word = ""
+                    break
+                j += 1
+            continue
+        if c == "/" and (prev in ops or prev == "" or word in kw):
+            j, cls = i + 1, False
+            while True:
+                ch = src[j]
+                if ch == "\\":
+                    j += 2
+                    continue
+                if ch == "[":
+                    cls = True
+                elif ch == "]":
+                    cls = False
+                elif ch == "/" and not cls:
+                    break
+                j += 1
+            out.append((i, src[i + 1:j], "re"))
+            blank.append((i + 1, j))
+            i, prev, word = j + 1, "a", ""
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        if c.isalnum() or c in "_$":
+            word = word + c if prev == "a" else c
+            prev = "a"
+        elif not c.isspace():
+            prev, word = c, ""
+        i += 1
+    code = list(src)
+    for a, b in blank:
+        for k in range(a, b):
+            if code[k] != "\n":
+                code[k] = " "
+    return out, "".join(code)
+
+
+def js_spans(code, i):
+    """从 i 读到同一层的右括号（或分号）：回 ([(起, 止)] 按同一层逗号切开的几段, 停下的位置)。code 是 js_scan 的「只剩代码」"""
+    segs, start, depth = [], i, 0
+    while i < len(code):
+        c = code[i]
+        if c in "([{":
+            depth += 1
+        elif c in ")]};":
+            if depth == 0:
+                break
+            if c == ";":
+                i += 1
+                continue
+            depth -= 1
+        elif c == "," and depth == 0:
+            segs.append((start, i))
+            start = i + 1
+        i += 1
+    segs.append((start, i))
+    return segs, i
+
+
+def js_given(src, code, after):
+    """t("键" 后面这次调用给的名字：(名字集, 有没有算不出来的)；键后面不是直接接参数的（拼了别的字）回 None"""
+    segs, _ = js_spans(code, after)
+    if code[segs[0][0]:segs[0][1]].strip():
+        return None
+    have, dyn = set(), False
+    for a, b in segs[1:]:
+        text = code[a:b].strip()
+        if not text:
+            continue
+        a += code[a:b].index(text[0])
+        if text[0] != "{":
+            dyn = True
+            continue
+        props, close = js_spans(code, a + 1)
+        if code[close + 1:b].strip():
+            dyn = True
+            continue
+        for pa, pb in props:
+            m = re.match(r"\s*(?:([A-Za-z_$][\w$]*)|\"([^\"]*)\"|'([^']*)')", src[pa:pb])
+            if not src[pa:pb].strip():
+                continue
+            if not m or src[pa:pb].lstrip().startswith(("...", "[")):
+                dyn = True
+                continue
+            have.add(m.group(1) or m.group(2) or m.group(3))
+    return have, dyn
+
+
+def js_shadowed(src, code, names):
+    """引入的翻译函数（names）在哪几处调用被同名局部变量遮住：[(行, 名字)]。从调用处往外一层层看包着它的块：块里直接声明的、
+    块前面的函数参数、for (const …) 头、catch (…)，还有箭头函数不带 {} 的那种身子"""
+    pair, owner, stack = {}, [-1] * len(code), []
+    for i, c in enumerate(code):
+        if c in ")]}" and stack:
+            o = stack.pop()
+            pair[o], pair[i] = i, o
+        owner[i] = stack[-1] if stack else -1
+        if c in "([{":
+            stack.append(i)
+
+    def back(j):
+        while j >= 0 and code[j].isspace():
+            j -= 1
+        return j
+
+    def word_before(j):
+        k = j
+        while k >= 0 and (code[k].isalnum() or code[k] in "_$"):
+            k -= 1
+        return code[k + 1:j + 1]
+
+    def params_of(j):
+        """j 是箭头 => 前面或块前面那个字的位置：回参数那截字（不是参数回 None）"""
+        if code[j] == ")" and j in pair:
+            return code[pair[j] + 1:j]
+        w = word_before(j)
+        return w or None
+
+    def declares(text, name):
+        return re.search(rf"(?<![\w$.]){re.escape(name)}(?![\w$])(?!\s*[:(])", text) is not None
+
+    def head(o, name):
+        """块 o 前面是函数参数、for、catch 的，那里有没有声明 name"""
+        j = back(o - 1)
+        if j >= 1 and code[j - 1:j + 1] == "=>":
+            p = params_of(back(j - 2))
+            return p is not None and declares(p, name)
+        if j < 0 or code[j] != ")" or j not in pair:
+            return False
+        w = word_before(back(pair[j] - 1))
+        inner = code[pair[j] + 1:j]
+        if w in ("if", "while", "switch", "with"):
+            return False
+        if w == "for":
+            m = re.match(r"\s*(?:const|let|var)\s+([^=;]*?)(?:\s+(?:of|in)\b|=|;)", inner)
+            return bool(m) and declares(m.group(1), name)
+        return declares(inner, name)
+
+    def in_block(o, c, name):
+        """块 o..c 里直接（不在更里一层括号里）声明了 name"""
+        for m in re.finditer(r"\b(?:const|let|var)\s+|\b(?:function|class)\s+", code[o + 1:c]):
+            k = o + 1 + m.start()
+            if owner[k] != o:
+                continue
+            rest = code[o + 1 + m.end():c]
+            if m.group().startswith(("function", "class")):
+                if re.match(rf"{re.escape(name)}(?![\w$])", rest):
+                    return True
+                continue
+            if rest[:1] in "{[":
+                end = pair.get(o + 1 + m.end())
+                if end and declares(code[o + 1 + m.end():end + 1], name):
+                    return True
+            elif re.match(rf"{re.escape(name)}(?![\w$])", rest):
+                return True
+        return False
+
+    def in_arrow(p, name):
+        """p 在一个不带 {} 的箭头函数身子里，那个箭头函数的参数叫 name"""
+        for m in re.finditer(r"=>", code[:p]):
+            k = m.start()
+            s = m.end()
+            while code[s].isspace():
+                s += 1
+            if code[s] == "{":
+                continue
+            prm = params_of(back(k - 1))
+            if prm is None or not declares(prm, name):
+                continue
+            segs, close = js_spans(code, s)
+            if s <= p < segs[0][1]:
+                return True
+        return False
+
+    hits = []
+    for name in names:
+        for m in re.finditer(rf"(?<![\w$.]){re.escape(name)}\s*\(", code):
+            p = m.start()
+            if re.search(r"\bfunction\s*$", code[:p]):
+                continue
+            o, hit = owner[p], False
+            while o >= 0 and not hit:
+                if code[o] == "{":
+                    hit = in_block(o, pair.get(o, len(code)), name) or head(o, name)
+                o = owner[o]
+            if hit or in_arrow(p, name):
+                hits.append((src.count("\n", 0, p) + 1, name))
+    return hits
+
+
+def i18n_scan_js(rel):
+    """一份 JS：用到的键 [(键, 行)]、没过 t() 的汉字字串、正则里的汉字、占位对不上的、被遮住的"""
+    src = open(os.path.join(HERE, rel), encoding="utf-8").read()
+    strings, code = js_scan(src)
+    imp = re.search(r"import\s*\{([^}]*)\}\s*from\s*[\"']\./i18n\.js[\"']", src)
+    pairs = [[y.strip() for y in x.split(" as ")] for x in imp.group(1).split(",")] if imp else []
+    fns = [p[-1] for p in pairs if p[0] in ("t", "tNodes")]     # 翻译函数在这份里叫什么（editor.js 把 t 改叫 T）
+    wrap = re.compile(r"(?:\bi18n\.t|(?<![\w$.])(" + ("|".join(map(re.escape, fns)) or "(?!)") + r"))\s*\(\s*$")
+    keys, loose, regex, place = [], [], [], []
+    for pos, s, kind in strings:
+        line = src.count("\n", 0, pos) + 1
+        w = kind == "str" and wrap.search(src[max(0, pos - 40):pos])
+        if w:
+            k = s.encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8") if "\\" in s else s
+            keys.append((k, line))
+            got = js_given(src, code, pos + 2 + len(s)) if w.group(1) else None
+            if got is not None:
+                have, dyn = got
+                want = set(PLACE.findall(k))
+                miss, extra = (set() if dyn else want - have), have - want
+                if miss or extra:
+                    place.append(f"{rel}:{line} {k[:50]!r} 缺 {','.join(sorted(miss)) or '-'} 多 {','.join(sorted(extra)) or '-'}")
+        elif HAN.search(s) or WIDE.search(s):
+            (regex if kind == "re" else loose).append((line, kind, s))
+    shadow = [f"{rel}:{ln} {nm}(…) 叫到的是同名的局部变量" for ln, nm in js_shadowed(src, code, fns)]
+    return keys, loose, regex, place, shadow
+
+
+def i18n_scan_py(rel):
+    """一份 Python：用到的键、没过 t() 的汉字字串、拿变量当键的、占位对不上的、被遮住的"""
+    src = open(os.path.join(HERE, rel), encoding="utf-8").read()
+    tree = ast.parse(src)
+    parent = {}
+    for p in ast.walk(tree):
+        for c in ast.iter_child_nodes(p):
+            parent[c] = p
+    docs = set()
+    for p in ast.walk(tree):
+        if isinstance(p, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and p.body:
+            b = p.body[0]
+            if isinstance(b, ast.Expr) and isinstance(b.value, ast.Constant) and isinstance(b.value.value, str):
+                docs.add(b.value)
+
+    def is_t(call, names=("t", "en")):
+        f = call.func
+        return (isinstance(f, ast.Name) and f.id in names) or (isinstance(f, ast.Attribute) and f.attr in names and isinstance(f.value, ast.Name) and f.value.id == "i18n")
+
+    keys, loose, dyn, place = [], [], [], []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and is_t(node) and node.args and not isinstance(node.args[0], (ast.Constant, ast.IfExp)):
+            dyn.append((node.lineno, ast.unparse(node)[:90]))
+        if isinstance(node, ast.Call) and is_t(node, ("t",)) and node.args:
+            a0 = node.args[0]
+            cs = [a0] if isinstance(a0, ast.Constant) else [a0.body, a0.orelse] if isinstance(a0, ast.IfExp) else []
+            if cs and all(isinstance(c, ast.Constant) and isinstance(c.value, str) for c in cs):
+                have = {k.arg for k in node.keywords if k.arg}
+                spread = any(k.arg is None for k in node.keywords)
+                wants = [set(PLACE.findall(c.value)) for c in cs]
+                miss = set() if spread else set().union(*(w - have for w in wants))
+                extra = have - set().union(*wants)
+                if miss or extra:
+                    place.append(f"{rel}:{node.lineno} {cs[0].value[:50]!r} 缺 {','.join(sorted(miss)) or '-'} 多 {','.join(sorted(extra)) or '-'}")
+        if isinstance(node, ast.JoinedStr):
+            s = "".join(v.value if isinstance(v, ast.Constant) else "{…}" for v in node.values)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and not isinstance(parent.get(node), ast.JoinedStr) and node not in docs:
+            s = node.value
+        else:
+            continue
+        p, me = parent.get(node), node
+        while isinstance(p, ast.IfExp) and me is not p.test:   # t("a" if x else "b")：两头都是键
+            p, me = parent.get(p), p
+        if isinstance(p, ast.Call) and is_t(p) and p.args and p.args[0] is me:
+            keys.append((s, node.lineno))
+        elif HAN.search(s) or WIDE.search(s):
+            loose.append((node.lineno, "str", s))
+
+    # 模块里 t 是翻译函数（from i18n import t）：同一个函数里既给 t 赋值（参数、for、with、except）又调 t()
+    shadow = []
+    if any(isinstance(n, ast.ImportFrom) and n.module == "i18n" and any((a.asname or a.name) == "t" for a in n.names) for n in tree.body):
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            a = fn.args
+            binds = any(x.arg == "t" for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x)
+            calls, todo = [], list(fn.body) if isinstance(fn.body, list) else [fn.body]
+            while todo:
+                n = todo.pop()
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    binds |= n.name == "t"
+                    continue
+                if isinstance(n, ast.Lambda):
+                    continue
+                if isinstance(n, ast.comprehension):     # 推导式里的 for 变量只在推导式里
+                    todo += [n.iter] + n.ifs
+                    continue
+                if isinstance(n, ast.Name) and n.id == "t" and isinstance(n.ctx, (ast.Store, ast.Del)):
+                    binds = True
+                if isinstance(n, ast.ExceptHandler) and n.name == "t":
+                    binds = True
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "t":
+                    calls.append(n.lineno)
+                todo += list(ast.iter_child_nodes(n))
+            if binds and calls:
+                shadow.append(f"{rel}:{min(calls)} 函数「{getattr(fn, 'name', 'lambda')}」里 t 是局部变量，t(…) 调不到翻译函数")
+    return keys, loose, dyn, place, shadow
+
+
+class I18nHtmlKeys(HTMLParser):
+    """editor.html、index.html 里 tDom 会翻的字：字节点去掉首尾空白、title/placeholder/alt（跟 web/i18n.js 的 tDom 一样认）"""
+    def __init__(self):
+        super().__init__()
+        self.keys, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.skip += 1
+        for a, v in attrs:
+            if a in ("title", "placeholder", "alt") and v and HAN.search(v):
+                self.keys.append((v, self.getpos()[0]))
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self.skip -= 1
+
+    def handle_data(self, d):
+        s = d.strip()
+        if not self.skip and HAN.search(s):
+            self.keys.append((s, self.getpos()[0]))
+
+
+def cmd_english():
+    """英文界面查五样（见上面那段）：都没毛病退出码 0，有 1"""
+    with open(os.path.join(HERE, "web", "lang", "en.json"), encoding="utf-8") as f:
+        table = json.load(f)
+    js = sorted(f"web/{f}" for f in os.listdir(os.path.join(HERE, "web")) if f.endswith(".js"))
+    used, leaks, keepn, regexes, dyns, place, shadow = {}, [], {}, [], [], [], []
+
+    def take(rel, keys, loose):
+        for k, ln in keys:
+            used.setdefault(k, f"{rel}:{ln}")
+        for ln, kind, s in loose:
+            why = i18n_kept(rel, s)
+            if why:
+                keepn[why] = keepn.get(why, 0) + 1
+            else:
+                leaks.append(f"{rel}:{ln} [{kind}] {s[:80]!r}")
+
+    for rel in js:
+        keys, loose, regex, pl, sh = i18n_scan_js(rel)
+        take(rel, keys, loose)
+        regexes += [f"{rel}:{ln} /{s[:60]}/" for ln, _, s in regex]
+        place += pl
+        shadow += sh
+    for rel in I18N_PY:
+        if os.path.isfile(os.path.join(HERE, rel)):
+            keys, loose, dyn, pl, sh = i18n_scan_py(rel)
+            take(rel, keys, loose)
+            dyns += [f"{rel}:{ln} {x}" for ln, x in dyn]
+            place += pl
+            shadow += sh
+    for rel in I18N_HTML:
+        p = I18nHtmlKeys()
+        with open(os.path.join(HERE, rel), encoding="utf-8") as f:
+            p.feed(f.read())
+        for k, ln in p.keys:
+            used.setdefault(k, f"{rel}:{ln}")
+
+    say(f"== 1. 没走 t() 的汉字字串：{len(leaks)} 处没理由" + (f"，{sum(keepn.values())} 处有理由留着" if keepn else ""))
+    for x in leaks:
+        say("  ", x)
+    for why, n in keepn.items():
+        say(f"   留 {n} 处：{why}")
+    if regexes:
+        say(f"   正则里的汉字 {len(regexes)} 处（标点表、认歌词，不是给人看的），不算毛病")
+    if dyns:
+        say(f"   拿变量当键的 {len(dyns)} 处（键在别处包好），不算毛病")
+    miss = [(k, w) for k, w in used.items() if k not in table and (HAN.search(k) or WIDE.search(k))]
+    unused = [k for k in table if k not in used]
+    say(f"== 2. 用到 {len(used)} 个键，英文表 {len(table)} 条：缺英文 {len(miss)}，表里用不上 {len(unused)}")
+    for k, w in miss:
+        say(f"   缺  {w}  {k[:70]!r}")
+    for k in unused:
+        say(f"   多  {k[:70]!r}")
+    bad = []
+    for k, v in table.items():
+        if not v.strip():
+            bad.append(f"空的  {k[:60]!r}")
+        elif HAN.search(v.replace("中文", "")):            # 换语言钮写「中文」是故意的
+            bad.append(f"带汉字  {k[:40]!r} -> {v[:40]!r}")
+        if k not in ("{m}月{d}日", "{y}年{m}月{d}日") and sorted(PLACE.findall(k)) != sorted(PLACE.findall(v)):
+            bad.append(f"占位不同  {k[:40]!r} -> {v[:40]!r}")
+    say(f"== 3. 英文表本身有毛病的 {len(bad)} 条")
+    for x in bad:
+        say("  ", x)
+    say(f"== 4. 占位跟给的名字对不上的 {len(place)} 处")
+    for x in place:
+        say("  ", x)
+    say(f"== 5. 翻译函数被局部变量遮住的 {len(shadow)} 处")
+    for x in shadow:
+        say("  ", x)
+    n = len(leaks) + len(miss) + len(unused) + len(bad) + len(place) + len(shadow)
+    say(f"{n} 处要改")
+    return 1 if n else 0
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="改了画法先自查")
-    ap.add_argument("cmd", choices=["记", "比", "量", "来路", "示例"])
+    ap.add_argument("cmd", choices=["记", "比", "量", "来路", "示例", "英文"])
     ap.add_argument("video", nargs="?")
     ap.add_argument("--只看", dest="only")
     ap.add_argument("--项目", dest="proj")
@@ -527,6 +1007,8 @@ def main():
         return cmd_origin()
     if a.cmd == "示例":
         return cmd_demo()
+    if a.cmd == "英文":
+        return cmd_english()
     if not a.video or not a.proj:
         raise SystemExit("用法：python 自查.py 量 <片子.mp4> --项目 <项目.json> [--鼓 底鼓] [--起 秒]")
     return cmd_measure(a.video, a.proj, a.drum, a.start)

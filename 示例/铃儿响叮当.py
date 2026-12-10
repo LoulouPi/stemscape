@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """首页「先看个示例」用的示例歌：《铃儿响叮当》（Jingle Bells，J. L. Pierpont，1857 年出版，公有领域的曲子）。
 
-    python 示例/铃儿响叮当.py [出到哪个夹]        不给就出到 示例/出/铃儿响叮当/
+    python 示例/铃儿响叮当.py [出到哪个夹] [--en]        不给夹就出到 示例/出/铃儿响叮当/（--en：示例/出/Jingle Bells/）
 
 编配是这里自己排的，声音用 numpy 合成（几样乐器的做法借 造示例.py 的），不用任何人的录音。出八条分轨
 （底鼓、军鼓、雪橇铃、贝斯、八音盒、铺底、和弦、重击）、整首.wav、谱.mid、歌词.json 和搭好画面的项目文件。
 歌词的中文是这里自己写的（通行的那版中文译词还在版权期里，没用），译文那行是原来的英文词。
+英文界面出的是英文那份（build 的 lang="en"）：轨名、段名、文件名是英文，原来的英文词当主句、不带译文；
+声音、谱、画面跟中文那份一样。
 种子固定，两次出来逐字节一样。40 小节、每分钟 132 拍，一分十四秒：前奏 4 小节、主歌 16、副歌 16、尾 4。
 
 这份脚本照 GPL；它出的这首示例歌本身（编配、声音、谱、中文词）另外照 CC0 1.0 放弃权利，随便用
@@ -80,6 +82,21 @@ LYRICS = [
     (33, 3, "一匹马拉的敞篷雪橇！", "In a one-horse open sleigh"),
     (36, 0, "一匹马拉的敞篷雪橇——", "In a one-horse open sleigh"),
 ]
+# 英文那份：词跟上面一句对一句，句尾标点照中文那句的语气补（! 喊、… 和 — 拖着；软件照它排版）
+LYRICS_EN = [
+    "Dashing through the snow", "In a one-horse open sleigh!", "O'er the fields we go…", "Laughing all the way!",
+    "Bells on bobtail ring", "Making spirits bright!", "What fun it is to ride and sing!", "A sleighing song tonight",
+    "Jingle bells, jingle bells!", "Jingle all the way!", "Oh what fun it is to ride", "In a one-horse open sleigh!",
+    "Jingle bells, jingle bells!", "Jingle all the way!", "Oh what fun it is to ride…", "In a one-horse open sleigh!",
+    "In a one-horse open sleigh—",
+]
+EN = {
+    "name": "Jingle Bells",
+    "tracks": {"底鼓": "Kick", "军鼓": "Snare", "雪橇铃": "Bells", "贝斯": "Bass", "八音盒": "Melody", "铺底": "Pad",
+               "和弦": "Chords", "重击": "Impact"},
+    "sections": {"前奏": "Intro", "主歌": "Verse", "主歌后半": "Verse B", "副歌": "Chorus", "副歌后半": "Chorus B", "收尾": "Outro"},
+    "files": {"分轨": "stems", "素材": "assets", "整首.wav": "mix.wav", "谱.mid": "score.mid", "歌词.json": "lyrics.json"},
+}
 # 四套颜色：雪夜的蓝、圣诞的红、松树的绿、灯的金
 PALETTES = [
     {"bg": "#050d1c", "a": "#6fd0ff", "b": "#b9a4ff", "c": "#ffe08a", "hi": "#f3fbff"},
@@ -253,8 +270,8 @@ def write_wav(path, x):
         w.writeframes(np.round(np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
 
 
-def write_mid(path, notes):
-    """format 1，一条乐器一条轨，鼓在第 10 通道。"""
+def write_mid(path, notes, title=NAME, tn=lambda k: k):
+    """format 1，一条乐器一条轨，鼓在第 10 通道。title：歌名；tn：轨名（英文那份换英文）"""
     tpq = 480
     tick = lambda sec: int(round(sec / BEAT * tpq))
 
@@ -269,13 +286,13 @@ def write_mid(path, notes):
         b = name.encode("utf-8")
         return b"\xff\x03" + base.vlq(len(b)) + b
 
-    tracks = [chunk([(0, named(NAME)), (0, b"\xff\x51\x03" + int(round(BEAT * 1e6)).to_bytes(3, "big")), (0, b"\xff\x58\x04\x04\x02\x18\x08")])]
+    tracks = [chunk([(0, named(title)),(0, b"\xff\x51\x03" + int(round(BEAT * 1e6)).to_bytes(3, "big")), (0, b"\xff\x58\x04\x04\x02\x18\x08")])]
     ch = 0
     for k in TRACKS:
         c = 9 if k in DRUM_PITCH else ch
         if k not in DRUM_PITCH:
             ch += 1 + (ch + 1 == 9)
-        ev = [(0, named(k))]
+        ev = [(0, named(tn(k)))]
         for t, p, ln, v in notes[k]:
             ev.append((tick(t), bytes([0x90 | c, p, v])))
             ev.append((tick(t + ln), bytes([0x80 | c, p, 0])))
@@ -311,53 +328,74 @@ ELEMENTS = [                                                # 先画的在下面
 ]
 
 
-def project(fonts):
-    elements = [dict(e) for e in ELEMENTS]
+def names(lang):
+    """(歌名, 轨名, 文件名)：中文那份原样，英文那份照 EN 换"""
+    if lang != "en":
+        return NAME, (lambda k: k), (lambda f: f)
+    return EN["name"], EN["tracks"].__getitem__, EN["files"].__getitem__
+
+
+def project(fonts, lang="zh"):
+    title, tn, fn = names(lang)
+
+    def rename(v):                                          # 效果里跟的轨名（字或一串字）换成这份的轨名
+        return [rename(x) for x in v] if isinstance(v, list) else tn(v) if isinstance(v, str) and v in ROLES else v
+    elements = [{k: rename(v) for k, v in e.items()} for e in ELEMENTS]
     fams = [f["family"] for f in fonts]
-    if fams:                                                # 歌词是简体中文：两行都用带简中全字库的那种（排在后面的圆体）
+    if fams:                                                # 歌词是简体中文：两行都用带简中全字库的那种（排在后面的圆体）；英文那份照用
         for e in elements:
             if e["type"] in ("lyrics", "title"):
                 e["font"] = e["subFont"] = fams[-1]
+    sections = SECTIONS if lang != "en" else [dict(s, name=EN["sections"][s["name"]]) for s in SECTIONS]
     return {
-        "title": NAME,
+        "title": title,
         "width": 1920, "height": 1080, "fps": 30,
         "look": "pop",
-        "audio": "整首.wav",
-        "lyrics": "歌词.json",
+        "audio": fn("整首.wav"),
+        "lyrics": fn("歌词.json"),
         "fonts": fonts,
         "palettes": PALETTES,
-        "sections": SECTIONS,
+        "sections": sections,
         "post": dict(POST),
-        "pump": {"track": "底鼓", "amount": 0.09},
-        "camera": {"kick": "底鼓", "roll": "军鼓"},
-        "tracks": [{"name": k, "file": f"分轨/{k}.wav", "role": ROLES[k], "notes": {"file": "谱.mid", "track": k}} for k in TRACKS],
+        "pump": {"track": tn("底鼓"), "amount": 0.09},
+        "camera": {"kick": tn("底鼓"), "roll": tn("军鼓")},
+        "tracks": [{"name": tn(k), "file": f"{fn('分轨')}/{tn(k)}.wav", "role": ROLES[k], "notes": {"file": fn("谱.mid"), "track": tn(k)}}
+                   for k in TRACKS],
         "elements": elements,
     }
 
 
-def build(out, fonts=()):
-    """把示例出到 out 夹，回项目文件的路径。fonts：[(字体名, 字体文件)]，拷进 素材\\ 给歌词、歌名卡用。"""
-    os.makedirs(os.path.join(out, "分轨"), exist_ok=True)
+def build(out, fonts=(), lang="zh"):
+    """把示例出到 out 夹，回项目文件的路径。fonts：[(字体名, 字体文件)]，拷进 素材\\ 给歌词、歌名卡用。
+    lang="en"：英文那份（轨名、段名、文件名英文，英文词当主句）。"""
+    title, tn, fn = names(lang)
+    os.makedirs(os.path.join(out, fn("分轨")), exist_ok=True)
     notes = score()
     stems, mix = render(notes)
     for k in TRACKS:
-        write_wav(os.path.join(out, "分轨", k + ".wav"), stems[k])
-    write_wav(os.path.join(out, "整首.wav"), mix)
-    write_mid(os.path.join(out, "谱.mid"), notes)
-    base.dump(os.path.join(out, "歌词.json"), [{"t": at(bar, beat), "text": zh, "sub": en} for bar, beat, zh, en in LYRICS])
+        write_wav(os.path.join(out, fn("分轨"), tn(k) + ".wav"), stems[k])
+    write_wav(os.path.join(out, fn("整首.wav")), mix)
+    write_mid(os.path.join(out, fn("谱.mid")), notes, title, tn)
+    if lang == "en":
+        lines = [{"t": at(bar, beat), "text": line} for (bar, beat, _, _), line in zip(LYRICS, LYRICS_EN, strict=True)]
+    else:
+        lines = [{"t": at(bar, beat), "text": zh, "sub": en} for bar, beat, zh, en in LYRICS]
+    base.dump(os.path.join(out, fn("歌词.json")), lines)
     got = []
     for family, src in fonts:
-        os.makedirs(os.path.join(out, "素材"), exist_ok=True)
-        shutil.copyfile(src, os.path.join(out, "素材", os.path.basename(src)))
-        got.append({"family": family, "file": "素材/" + os.path.basename(src)})
-    path = os.path.join(out, NAME + ".json")
-    base.dump(path, project(got))
+        os.makedirs(os.path.join(out, fn("素材")), exist_ok=True)
+        shutil.copyfile(src, os.path.join(out, fn("素材"), os.path.basename(src)))
+        got.append({"family": family, "file": fn("素材") + "/" + os.path.basename(src)})
+    path = os.path.join(out, title + ".json")
+    base.dump(path, project(got, lang))
     return path
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    where = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, "出", NAME)
-    print("示例歌出好了：", build(where))
+    lang = "en" if "--en" in sys.argv else "zh"
+    args = [a for a in sys.argv[1:] if a != "--en"]
+    where = os.path.abspath(args[0]) if args else os.path.join(HERE, "出", names(lang)[0])
+    print("示例歌出好了：", build(where, lang=lang))
     for k, v in score().items():
         print(f"  {k}：{len(v)} 个音")

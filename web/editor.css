@@ -171,6 +171,7 @@ button.tag.score:hover { border-color: var(--tc, var(--hot)); color: var(--tc, v
 .mini.x:hover { border-color: var(--err); color: var(--err); background: var(--err-soft); }
 .solo { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px 2px 7px; font-size: 12px; color: var(--text2); border-radius: 20px; white-space: nowrap; }
 .solo:hover { border-color: var(--tc); color: var(--tc); background: color-mix(in srgb, var(--tc) 8%, var(--raise)); }
+html:lang(en) .solo { padding: 2px 7px; }   /* 英文只留图标（Focus、Solo 在提示里）：左右一样宽 */
 .solo.on { background: var(--tc); border-color: var(--tc); color: #fff; box-shadow: 0 2px 10px color-mix(in srgb, var(--tc) 45%, transparent); }
 .spk { position: relative; height: 30px; margin: 7px 0 6px; cursor: pointer; border-radius: 6px; overflow: hidden; background: var(--well); }
 .spk canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -218,6 +219,7 @@ button.tag.score:hover { border-color: var(--tc, var(--hot)); color: var(--tc, v
 .desc { color: var(--text2); margin: 0 0 10px; }
 .hint { color: var(--dim); }
 .sec { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.sec > b, .sec > button { white-space: nowrap; }
 /* 「效果」页：列表在上、选中那样的参数在下，各自滚；没选中时列表占满整栏 */
 #pane.fxmode { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 10px; }
 #pane.fxmode > * { flex: none; }
@@ -263,7 +265,8 @@ button.tag.score:hover { border-color: var(--tc, var(--hot)); color: var(--tc, v
 #pane.fxmode > .insp { border-top: 0; }
 .pr { margin: 10px 0; }
 .pr > label, .pr .row > label { display: block; color: var(--text2); }
-.pr label i { display: block; font-style: normal; font-size: 11.5px; color: var(--dim); }
+.pr label i, .pr > i.under { display: block; font-style: normal; font-size: 11.5px; color: var(--dim); }
+.pr > i.under { margin: 2px 0 3px; }   /* 英文：说明挪到参数名、数值那行下面，占满宽 */
 .pr .row { display: flex; align-items: center; gap: 6px; }
 .pr .row > label { flex: 1; }
 .pr .nv { width: 70px; text-align: right; }
@@ -317,7 +320,7 @@ summary { cursor: pointer; color: var(--text2); }
 .htop { display: flex; align-items: center; gap: 14px; }
 .htop img { width: 56px; height: 56px; border-radius: 14px; box-shadow: 0 6px 22px var(--glow); }
 .hcard h1 { font-size: 32px; margin: 0; letter-spacing: 2px; background: var(--hot-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.hcard .htop .sp + button { align-self: flex-start; }
+.hcard .htop .sp ~ button { align-self: flex-start; }
 .hcard > .desc { margin-top: 12px; font-size: 13.5px; }
 .hcard h2 { font-size: 15px; margin: 30px 0 12px; }
 .recs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

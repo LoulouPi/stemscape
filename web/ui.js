@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small helpers shared by the editor and the new-song pages.
+import { t } from "./i18n.js";
 export const $ = (s, el = document) => el.querySelector(s);
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 export const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -52,8 +53,9 @@ export function alignNews(feats, before) {
   for (const r of feats?.scoreAlign || []) {
     const o = old.get(r.file);
     if (o && o.shift === r.shift && o.ok === r.ok) continue;
-    if (r.shift) out.push([`谱「${base(r.file)}」跟声音差了 ${Math.abs(r.shift).toFixed(2)} 秒，整份往${r.shift > 0 ? "后" : "前"}挪齐了。不对的话在分轨卡「♪ 谱」里改`, "ok"]);
-    else if (!r.ok) out.push([`谱「${base(r.file)}」跟声音对不太上（速度或者开头可能不一样），落星、光柱这些会跟歌错开。分轨卡「♪ 谱」里能手动挪`, "err"]);
+    const v = { name: base(r.file), s: Math.abs(r.shift).toFixed(2) };
+    if (r.shift) out.push([r.shift > 0 ? t("谱「{name}」跟声音差了 {s} 秒，整份往后挪齐了。不对的话在分轨卡「♪ 谱」里改", v) : t("谱「{name}」跟声音差了 {s} 秒，整份往前挪齐了。不对的话在分轨卡「♪ 谱」里改", v), "ok"]);
+    else if (!r.ok) out.push([t("谱「{name}」跟声音对不太上（速度或者开头可能不一样），落星、光柱这些会跟歌错开。分轨卡「♪ 谱」里能手动挪", v), "err"]);
   }
   for (const [m, k] of out) toast(m, k, 9000);
 }
@@ -61,7 +63,7 @@ export function alignNews(feats, before) {
 export async function upload(kind, file) {
   const r = await fetch(`/api/upload?kind=${kind}&name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
   const j = await r.json().catch(() => ({}));
-  if (!j.ok) throw new Error(j.error || "没传上：" + file.name);
+  if (!j.ok) throw new Error(j.error || t("没传上：{name}", { name: file.name }));
   return j;
 }
 // A drop area that also has a "选…" button (the button opens the system file dialog on the server side).
@@ -71,7 +73,7 @@ export function dropZone(text, accept, onFiles, pickKind, onPicked) {
       e.stopPropagation();
       const r = await api("/api/pick", { kind: pickKind });
       if (r.path) onPicked(r.path.split("\n").filter(Boolean));
-    } }, "选文件…") : null);
+    } }, t("选文件…")) : null);
   z.addEventListener("dragover", (e) => { e.preventDefault(); z.classList.add("over"); });
   z.addEventListener("dragleave", () => z.classList.remove("over"));
   z.addEventListener("drop", async (e) => {
@@ -80,11 +82,11 @@ export function dropZone(text, accept, onFiles, pickKind, onPicked) {
     const entries = [...(e.dataTransfer.items || [])].map((it) => it.webkitGetAsEntry?.()).filter(Boolean);
     let all = [...e.dataTransfer.files];
     if (entries.some((en) => en.isDirectory)) {
-      toast("在读文件夹……");
+      toast(t("在读文件夹……"));
       all = (await Promise.all(entries.map(entryFiles))).flat().sort((a, b) => a.name.localeCompare(b.name, "zh"));
     }
     const files = all.filter((f) => !accept || accept.test(f.name));
-    if (!files.length) return toast(entries.some((en) => en.isDirectory) ? "文件夹里没有能放这里的文件" : "这里放不了这种文件", "err");
+    if (!files.length) return toast(entries.some((en) => en.isDirectory) ? t("文件夹里没有能放这里的文件") : t("这里放不了这种文件"), "err");
     onFiles(files);
   });
   return z;
@@ -106,16 +108,16 @@ function entryFiles(en) {
 // ---------------------------------------------------------------- 谱（MIDI 或我们的谱 json）配分轨
 // 打击乐通道（第 10 通道）里各种鼓的音号：一条鼓轨里只取这条分轨那种鼓
 export const GM_DRUMS = { kick: [35, 36], snare: [37, 38, 40], clap: [39], hat: [42, 44, 46], hit: [49, 52, 55, 57] };
-const DRUM_NAMES = [[[35, 36], "底鼓"], [[37, 38, 40], "军鼓"], [[39], "拍手"], [[42, 44, 46], "踩镲"], [[49, 52, 55, 57], "镲片"], [[41, 43, 45, 47, 48, 50], "通鼓"]];
+const DRUM_NAMES = [[[35, 36], t("底鼓")], [[37, 38, 40], t("军鼓")], [[39], t("拍手")], [[42, 44, 46], t("踩镲")], [[49, 52, 55, 57], t("镲片")], [[41, 43, 45, 47, 48, 50], t("通鼓")]];
 const NOTE = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 export const noteName = (p) => NOTE[p % 12] + (Math.floor(p / 12) - 1);
 // 一行谱的大白话：多少个音、音域（鼓轨写里面有哪几种鼓）
 export function partInfo(r) {
   if (r.drum && r.pitches) {
     const kinds = DRUM_NAMES.filter(([ps]) => ps.some((p) => r.pitches.includes(p))).map(([, n]) => n);
-    return `${r.notes} 个音 · 鼓${kinds.length ? "（" + kinds.join("、") + "）" : ""}`;
+    return kinds.length ? t("{n} 个音 · 鼓（{kinds}）", { n: r.notes, kinds: kinds.join(t("、")) }) : t("{n} 个音 · 鼓", { n: r.notes });
   }
-  return `${r.notes} 个音` + (r.lo != null ? ` · ${noteName(r.lo)}–${noteName(r.hi)}` : "") + (r.drum ? " · 鼓" : "");
+  return t("{n} 个音", { n: r.notes }) + (r.lo != null ? ` · ${noteName(r.lo)}–${noteName(r.hi)}` : "") + (r.drum ? t(" · 鼓") : "");
 }
 const norm = (s) => String(s || "").toLowerCase().replace(/[\s_\-·.,()（）[\]【】0-9]+/g, "");
 // 一行谱跟一条分轨有多配：名字一样 3、一个包着另一个 2、中文字有两个以上、占一半以上相同 1.5 起、猜的「是什么」一样 1.5、
@@ -146,9 +148,9 @@ export function matchPart(r, stemName, stemRole) {
 // 项目里照普通分轨记：file 指整首，多一个 band: [低, 高]（Hz）；analyze 拿整首滤出这一段，再照常量响度、起音。
 // 一条频段轨兼几种「是什么」，「跟着搭」照这个配：低的当底鼓、贝斯，中间当人声、旋律、和弦，高的当踩镲、军鼓。
 export const BANDS = [
-  { name: "低频", band: [20, 150], role: "kick", what: "底鼓、贝斯这些" },
-  { name: "中频", band: [150, 2000], role: "keys", what: "人声、旋律、和弦这些" },
-  { name: "高频", band: [2000, 12000], role: "hat", what: "踩镲、军鼓这些" },
+  { name: t("低频"), band: [20, 150], role: "kick", what: t("底鼓、贝斯这些") },     // name 是新建时写进项目的轨名：跟着语言
+  { name: t("中频"), band: [150, 2000], role: "keys", what: t("人声、旋律、和弦这些") },
+  { name: t("高频"), band: [2000, 12000], role: "hat", what: t("踩镲、军鼓这些") },
 ];
 const BAND_ROLES = { low: ["kick", "sub", "bass"], mid: ["pad", "keys", "lead", "vocal", "chorus", "guitar"], high: ["hat", "snare", "clap"] };
 const bandKind = ([lo, hi]) => (hi <= 250 ? "low" : lo >= 1500 ? "high" : "mid");

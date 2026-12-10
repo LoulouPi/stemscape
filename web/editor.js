@@ -6,7 +6,9 @@ import { Scene, STYLE_KINDS, loadFonts, loadAssets, loadImage, loadVideo } from 
 import { EFFECTS, CAMERA, POST, PUMP, COLOR_SLOTS, PALETTE_KEYS, GUIDE, ROLE_NAMES, LOOKS, SHOT_NAMES, WIPE_NAMES, trackParams, mainTrackKey } from "./schema.js";
 import { $, sleep, clamp, fmt, rgb, base, r3, h, selectEl, api, report, toast, upload, dropZone, partInfo, matchPart, bestPart, GM_DRUMS, bandRoles, bandWhat, trackAudio, alignNews } from "./ui.js";
 import { runWizard } from "./wizard.js";
-import { themeButton, openPicker, firstTime, trackColors, cssVar, icon } from "./theme.js";
+import { themeButton, langButton, openPicker, firstTime, trackColors, cssVar, icon } from "./theme.js";
+// 界面的字过翻译（web/i18n.js）。这份里 t 是到处用的局部变量（时刻、分轨、任务），翻译叫 T
+import { t as T, tNodes, LANG } from "./i18n.js";
 import { openFxPicker, styleParam, styleName } from "./picker.js";
 import { fxIcon } from "./icons.js";
 import { autoSections, morePalettes } from "./sections.js";
@@ -75,13 +77,13 @@ async function boot() {
   const fr = await fetch("/api/features");
   if (!fr.ok) {
     await api("/api/analyze", {});
-    const t = await waitTask("第一次打开，先分析分轨");
+    const t = await waitTask(T("第一次打开，先分析分轨"));
     if (t.error) return;
     return location.reload();
   }
   if (st.notesChanged && st.notesChanged.length) {   // 谱文件在上回分析之后改过（项目里那句没变）：先重读
     await api("/api/analyze", {});
-    const t = await waitTask(`谱改过了（${st.notesChanged.join("、")}），先重新读一遍`);
+    const t = await waitTask(T("谱改过了（{list}），先重新读一遍", { list: st.notesChanged.join(T("、")) }));
     if (t.error) return;
     return location.reload();
   }
@@ -95,7 +97,7 @@ async function boot() {
   S.savedLyrics = lyrJSON();
   S.scene = new Scene(P, features, assets, $("#view"), (m) => { report(m); toast(m, "err"); });
   window.scene = S.scene;
-  document.title = `${P.title || base(S.projPath)} · 声声入画`;
+  document.title = `${P.title || base(S.projPath)} · ${T("声声入画")}`;
   $("#ptitle").textContent = P.title || base(S.projPath);
   audio().src = P.audio;
   S.last = snap();
@@ -228,7 +230,7 @@ function timelineBg(w, hh, dpr) {
     g.globalAlpha = 1; g.fillStyle = rgb(p.a); g.fillRect(x0, 0, Math.max(1, dpr), hh);
     // 从这段起换了画风、换了样子：段名前小记号，「霓」霓虹灯、「漫」漫画块，「样」换了样子（两样都换的画风在前）
     let nx = x0 + 4 * dpr;
-    const marks = [sc.turns(i) ? (sc.lookAt(i) === "pop" ? "漫" : "霓") : null, sc.restyles(i) ? "样" : null].filter(Boolean);
+    const marks = [sc.turns(i) ? (sc.lookAt(i) === "pop" ? T("漫") : T("霓")) : null, sc.restyles(i) ? T("样") : null].filter(Boolean);
     if (marks.length && x1 - x0 > (3 + 15 * marks.length) * dpr) {
       g.font = `bold ${9 * dpr}px "Microsoft YaHei UI", sans-serif`; g.textBaseline = "middle"; g.textAlign = "center";
       marks.forEach((m, n) => {
@@ -286,27 +288,28 @@ function addSection(t) {
   const P = S.P;
   P.sections ||= [{ t: 0, palette: 0 }];
   t = r3(clamp(t, 0, S.scene.duration));
-  if (P.sections.some((s) => Math.abs(s.t - t) < SEC_MIN)) return toast("离一段的开头太近了");
+  if (P.sections.some((s) => Math.abs(s.t - t) < SEC_MIN)) return toast(T("离一段的开头太近了"));
   const prev = P.sections.filter((s) => s.t <= t).sort((a, b) => a.t - b.t).pop() || P.sections[0];
   const s = { t, palette: prev.palette || 0 };   // 颜色先跟前一段一样，要换去「颜色和分段」挑
   P.sections.push(s);
   secChanged(false);
   S.secSel = P.sections.indexOf(s);
-  toast(`在 ${fmt(t)} 加了一条分界，颜色先跟前一段一样`);
+  toast(T("在 {time} 加了一条分界，颜色先跟前一段一样", { time: fmt(t) }));
 }
 function removeSection(k) {
   const secs = S.P.sections;
   if (!secs || !secs[k]) return;
-  if (k < 1) return toast("第一段的开头拿不掉");
+  if (k < 1) return toast(T("第一段的开头拿不掉"));
   const [s] = secs.splice(k, 1), prev = secs[k - 1];
   S.secSel = null;
   secChanged(false);
-  toast(`拿掉了 ${fmt(s.t)} 那条分界：${s.name ? "「" + s.name + "」" : "这段"}并进了前一段${prev.name ? "「" + prev.name + "」" : ""}`);
+  const a = s.name ? T("「{name}」", { name: s.name }) : T("这段");
+  toast(prev.name ? T("拿掉了 {time} 那条分界：{a}并进了前一段「{b}」", { time: fmt(s.t), a, b: prev.name }) : T("拿掉了 {time} 那条分界：{a}并进了前一段", { time: fmt(s.t), a }));
 }
 function wireTimeline() {
   const cv = $("#tl");
   const tAt = (e) => { const r = cv.getBoundingClientRect(); return S.scene.duration * clamp((e.clientX - r.left) / r.width); };
-  cv.title = "点或拖着跳到那里。分界线能左右拖，改这段从哪开始；右键分界线拿掉它。上面段名那条上双击，在那儿加一条分界";
+  cv.title = T("点或拖着跳到那里。分界线能左右拖，改这段从哪开始；右键分界线拿掉它。上面段名那条上双击，在那儿加一条分界");
   cv.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || !S.scene) return;
     cv.setPointerCapture(e.pointerId);
@@ -343,10 +346,10 @@ function wireTimeline() {
     const k = secHit(e);
     if (k == null) return;
     e.preventDefault();
-    if (k < 1) return toast("第一段的开头拿不掉");
+    if (k < 1) return toast(T("第一段的开头拿不掉"));
     S.secSel = k; S.redraw = true;
     const s = S.P.sections[k], prev = S.P.sections[k - 1];
-    showMenu(e.clientX, e.clientY, [{ label: "拿掉这条分界", desc: `${s.name ? "「" + s.name + "」" : "这段"}并进前一段${prev.name ? "「" + prev.name + "」" : ""}（Ctrl+Z 能撤回）`, on: () => removeSection(k) }]);
+    showMenu(e.clientX, e.clientY, [{ label: T("拿掉这条分界"), desc: prev.name ? T("{a}并进前一段「{b}」（Ctrl+Z 能撤回）", { a: s.name ? T("「{name}」", { name: s.name }) : T("这段"), b: prev.name }) : T("{a}并进前一段（Ctrl+Z 能撤回）", { a: s.name ? T("「{name}」", { name: s.name }) : T("这段") }), on: () => removeSection(k) }]);
   });
 }
 
@@ -363,7 +366,7 @@ function bindings() {
     }
   });
   if (S.P.camera) for (const p of CAMERA.params) if (p.kind === "track" && S.P.camera[p.key]) add(S.P.camera[p.key], p.slot, { kind: "all" });
-  if (S.P.pump && S.P.pump.track) add(S.P.pump.track, "整屏明暗", { kind: "all" });
+  if (S.P.pump && S.P.pump.track) add(S.P.pump.track, T("整屏明暗"), { kind: "all" });
   return map;
 }
 // 一条轨整首哪里响：一根根圆头的细条，上下对称，用这条轨的颜色。画两份：淡的垫底，亮的照放到哪剪着露出来
@@ -391,15 +394,20 @@ function sparkCanvas(name, color) {
   S.sparks.set(key, sp);
   return sp;
 }
+// 分轨卡头的单看、单听：英文的字长，卡头挤，只留图标、字放进提示里（中文照旧图标加字）
+function soloButton(on, ic, label, desc, onclick) {
+  const en = LANG === "en";
+  return h("button", { class: "solo" + (on ? " on" : ""), title: en ? T("{what}：{desc}", { what: label, desc }) : desc, onclick }, icon(ic), en ? null : label);
+}
 function renderTracks() {
   const box = $("#tracks"); box.replaceChildren();
   const B = bindings();
-  $("#ntr").textContent = `${S.P.tracks.length} 条`;
+  $("#ntr").textContent = T("{n} 条", { n: S.P.tracks.length });
   const missing = S.P.tracks.filter((t) => !S.scene.F.has(t.name));
   const ban = $("#banner");
   ban.hidden = !missing.length;
-  if (missing.length) ban.replaceChildren(`有 ${missing.length} 条分轨还没分析（新加的或改了名的），先存一下再分析才会动。`, h("br"),
-    h("button", { class: "small", onclick: () => save(true) }, "存一下并分析"));
+  if (missing.length) ban.replaceChildren(T("有 {n} 条分轨还没分析（新加的或改了名的），先存一下再分析才会动。", { n: missing.length }), h("br"),
+    h("button", { class: "small", onclick: () => save(true) }, T("存一下并分析")));
   box.classList.toggle("anysolo", S.solo.size > 0);
   box.classList.toggle("anylook", S.look.size > 0);
   const stop = (fn) => (e) => { e.stopPropagation(); fn(e); };
@@ -408,29 +416,29 @@ function renderTracks() {
     const name = t.name, used = B.get(name) || [], tc = colorOf(name), sp = sparkCanvas(name, tc), solo = S.solo.has(name), look = S.look.has(name);
     const phd = h("i", { class: "phd" });
     const row = h("div", { class: "tr" + (S.focus === name ? " focus" : "") + (S.pin === name ? " pin" : "") + (solo ? " soloed" : "") + (look ? " looked" : ""), style: `--tc:${tc}`, "data-name": name,
-      title: "点一下把这条挑出来（右边「效果」里标出它管的几样，时间条上画它哪里响）；再点一下放下",
+      title: T("点一下把这条挑出来（右边「效果」里标出它管的几样，时间条上画它哪里响）；再点一下放下"),
       onmouseenter: () => setFocus(name), onmouseleave: () => setFocus(null), onclick: () => pinTrack(name) },
       h("div", { class: "trh" },
-        h("span", { class: "tn", title: `${name}（双击改名）`, ondblclick: stop(() => renameTrack(name)) }, name),
-        t.band ? h("span", { class: "tag band", title: `没有分轨，这条是从整首里滤出来的 ${t.band[0]}–${t.band[1]} Hz（${bandWhat(t)}都在这一段）。「跟着搭」拿它当这几类分轨配效果；「单听」放的是滤过的整首，听个大概` }, `${t.band[0]}–${t.band[1]} Hz`) :
+        h("span", { class: "tn", title: T("{name}（双击改名）", { name }), ondblclick: stop(() => renameTrack(name)) }, name),
+        t.band ? h("span", { class: "tag band", title: T("没有分轨，这条是从整首里滤出来的 {lo}–{hi} Hz（{what}都在这一段）。「跟着搭」拿它当这几类分轨配效果；「单听」放的是滤过的整首，听个大概", { lo: t.band[0], hi: t.band[1], what: bandWhat(t) }) }, `${t.band[0]}–${t.band[1]} Hz`) :
         h("button", { class: "tag score" + (t.notes ? " has" : ""), onclick: stop((e) => scoreMenu(e, t)),
-          title: t.notes ? `带了谱（${scoreLabel(t.notes)}）：知道每个音的音高和长短。${shiftDesc(t)}。点一下换、去掉、挪早挪晚`
-            : "接一份谱（MIDI 或谱 json）：落星、光柱这些就知道每个音的音高和长短。" + (S.featJSON?.tracks?.[name]?.notesEst
-              ? "现在没接，每下的音高是从声音里估的（估不准的那几下没有音高），接了谱更准"
-              : "现在没接，只有听出来的起音（这条听不出音高：鼓、噪声、和弦这类）") },
-          t.notes ? "♪ 谱" : "♪ 接谱"),
+          title: t.notes ? T("带了谱（{score}）：知道每个音的音高和长短。{shift}。点一下换、去掉、挪早挪晚", { score: scoreLabel(t.notes), shift: shiftDesc(t) })
+            : T("接一份谱（MIDI 或谱 json）：落星、光柱这些就知道每个音的音高和长短。") + (S.featJSON?.tracks?.[name]?.notesEst
+              ? T("现在没接，每下的音高是从声音里估的（估不准的那几下没有音高），接了谱更准")
+              : T("现在没接，只有听出来的起音（这条听不出音高：鼓、噪声、和弦这类）")) },
+          t.notes ? T("♪ 谱") : T("♪ 接谱")),
         h("span", { class: "sp" }),
-        h("button", { class: "solo" + (look ? " on" : ""), title: "画面里只看这一条管的效果，别的先藏起来；能多开几条一起看（再点一下回到全部）。只管这里看，出的视频照常是全部",
-          onclick: stop(() => toggleLook(name)) }, icon("eye"), look ? "在单看" : "单看"),
-        h("button", { class: "solo" + (solo ? " on" : ""), title: "只听这一条（再点一下回到整首）", onclick: stop(() => toggleSolo(t)) }, icon("headphones"), solo ? "在单听" : "单听")),
-      h("div", { class: "spk", title: "这条轨整首哪里响；点一下跳过去", onclick: stop((e) => { const r = e.currentTarget.getBoundingClientRect(); seek(S.scene.duration * (e.clientX - r.left) / r.width); }) },
+        soloButton(look, "eye", look ? T("在单看") : T("单看"), T("画面里只看这一条管的效果，别的先藏起来；能多开几条一起看（再点一下回到全部）。只管这里看，出的视频照常是全部"),
+          stop(() => toggleLook(name))),
+        soloButton(solo, "headphones", solo ? T("在单听") : T("单听"), T("只听这一条（再点一下回到整首）"), stop(() => toggleSolo(t)))),
+      h("div", { class: "spk", title: T("这条轨整首哪里响；点一下跳过去"), onclick: stop((e) => { const r = e.currentTarget.getBoundingClientRect(); seek(S.scene.duration * (e.clientX - r.left) / r.width); }) },
         sp.dim, sp.lit, phd),
       h("div", { class: "chips" }, used.length
-        ? [h("span", { class: "lead" }, "管"), used.map((u) => h("span", { class: "chip" + (u.target.off ? " off" : ""), title: "点一下去调它", onclick: stop(() => (u.target.kind === "el" ? select(u.target.i) : showTab("all"))) }, u.label))]
-        : h("span", { class: "none" }, S.scene.F.has(name) ? "还没管画面里的东西，点右边 + 给它一样" : "还没分析"),
+        ? [h("span", { class: "lead" }, T("管〔分轨卡：这条轨带动哪几样效果〕")), used.map((u) => h("span", { class: "chip" + (u.target.off ? " off" : ""), title: T("点一下去调它"), onclick: stop(() => (u.target.kind === "el" ? select(u.target.i) : showTab("all"))) }, u.label))]
+        : h("span", { class: "none" }, S.scene.F.has(name) ? T("还没管画面里的东西，点右边 + 给它一样") : T("还没分析")),
         h("span", { class: "sp" }),
-        h("button", { class: "mini", title: "让这条轨再管一样东西", onclick: (e) => addFxMenu(e, name) }, "+"),
-        h("button", { class: "mini x", title: "去掉这条分轨", onclick: stop(() => removeTrack(name)) }, "✕")));
+        h("button", { class: "mini", title: T("让这条轨再管一样东西"), onclick: (e) => addFxMenu(e, name) }, "+"),
+        h("button", { class: "mini x", title: T("去掉这条分轨"), onclick: stop(() => removeTrack(name)) }, "✕")));
     box.append(row);
     rows.push({ name, row, lit: sp.lit, phd, lv: 0 });
   }
@@ -439,41 +447,41 @@ function renderTracks() {
 }
 // ---------------------------------------------------------------- 给分轨接谱（MIDI 或我们的谱 json）
 function scoreLabel(n) {
-  const part = n.track != null ? `「${n.track}」轨` : n.instrument ? `「${n.instrument}」` : "";
-  return assetName(n.file) + (part ? " 的" + part : "") + (n.channel ? `、第 ${n.channel} 通道` : "") + (n.pitches ? `，只取 ${n.pitches.join("、")} 号音` : "");
+  const part = n.track != null ? T("「{name}」轨", { name: n.track }) : n.instrument ? T("「{name}」", { name: n.instrument }) : "";
+  return assetName(n.file) + (part ? T(" 的{part}", { part }) : "") + (n.channel ? T("、第 {n} 通道", { n: n.channel }) : "") + (n.pitches ? T("，只取 {list} 号音", { list: n.pitches.join(T("、")) }) : "");
 }
 // 谱跟声音挪了多少：手动写的 shift，不然是分析时自动对齐算出来的（features 里的 shiftAuto、scoreAlign）
 const sec2 = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2);
 function shiftDesc(t) {
   if (!t.notes) return "";
-  if (t.notes.shift != null) return t.notes.shift ? `手动挪了 ${sec2(t.notes.shift)} 秒` : "手动定了不挪";
+  if (t.notes.shift != null) return t.notes.shift ? T("手动挪了 {s} 秒", { s: sec2(t.notes.shift) }) : T("手动定了不挪");
   const a = S.featJSON?.tracks?.[t.name]?.shiftAuto, row = (S.featJSON?.scoreAlign || []).find((r) => r.tracks.includes(t.name));
-  if (row && !row.ok) return "跟声音对不太上，没挪（速度或者开头可能不一样）";
-  return a ? `自动对齐：整份往${a > 0 ? "后" : "前"}挪了 ${Math.abs(a).toFixed(2)} 秒` : a === 0 ? "自动对齐：本来就齐，没挪" : "还没分析，分析时自动对齐";
+  if (row && !row.ok) return T("跟声音对不太上，没挪（速度或者开头可能不一样）");
+  return a ? (a > 0 ? T("自动对齐：整份往后挪了 {s} 秒", { s: Math.abs(a).toFixed(2) }) : T("自动对齐：整份往前挪了 {s} 秒", { s: Math.abs(a).toFixed(2) })) : a === 0 ? T("自动对齐：本来就齐，没挪") : T("还没分析，分析时自动对齐");
 }
 function scoreMenu(e, t) {
   if (!t.notes) return attachScore(t);
   showMenu(e.clientX, e.clientY, [
-    { label: "换一份谱…", desc: "选别的 MIDI 或谱 json", on: () => attachScore(t) },
-    { label: "换这份谱里的一条…", desc: scoreLabel(t.notes), on: () => chooseScorePart(t, t.notes.file) },
-    { label: "挪早挪晚…", desc: shiftDesc(t), on: () => shiftScore(t) },
-    { label: "去掉谱", desc: "落星、光柱这些改用听出来的起音（没有音高）", on: () => setScore(t, null) },
+    { label: T("换一份谱…"), desc: T("选别的 MIDI 或谱 json"), on: () => attachScore(t) },
+    { label: T("换这份谱里的一条…"), desc: scoreLabel(t.notes), on: () => chooseScorePart(t, t.notes.file) },
+    { label: T("挪早挪晚…"), desc: shiftDesc(t), on: () => shiftScore(t) },
+    { label: T("去掉谱"), desc: T("落星、光柱这些改用听出来的起音（没有音高）"), on: () => setScore(t, null) },
   ]);
 }
 async function attachScore(t) {
   const r = await api("/api/pick", { kind: "notes" });
   if (!r.path) return;
   const a = await api("/api/import", { kind: "notes", path: r.path });   // 拷进项目的「谱」夹（已经在项目夹里的不拷）
-  if (!a.ok) return toast(a.error || "接不上", "err");
+  if (!a.ok) return toast(a.error || T("接不上"), "err");
   S.names = await api("/api/assets");
   await chooseScorePart(t, a.url);
 }
 // 一份谱里有好几条（MIDI 的轨、谱 json 的乐器）：弹个小窗挑；默认挑名字跟分轨最像的，没有像的挑音最多的
 async function chooseScorePart(t, url) {
   const sc = await api("/api/score", { path: url });
-  if (!sc.ok) return toast(sc.error || "读不了这份谱", "err");
+  if (!sc.ok) return toast(sc.error || T("读不了这份谱"), "err");
   const rows = sc.tracks || [];
-  if (!rows.length) return toast("这份谱里一个音都没有", "err");
+  if (!rows.length) return toast(T("这份谱里一个音都没有"), "err");
   if (rows.length === 1 && sc.kind === "json") return setScore(t, { file: url, ...rows[0].spec });
   const role = roleOf(t), roleName = (ROLE_NAMES.find(([id]) => id === role) || [])[1] || "";
   let sel = bestPart(rows, t.name, role);
@@ -484,12 +492,12 @@ async function chooseScorePart(t, url) {
   const list = h("div", { class: "parts" });
   const draw = () => {
     list.replaceChildren(...rows.map((r, i) => h("button", { class: "part" + (i === sel ? " on" : ""), onclick: () => { sel = i; draw(); }, ondblclick: () => ok() },
-      h("b", {}, r.name || "（没名字）"), h("small", {}, partInfo(r)),
-      matchPart(r, t.name, role).score >= 1.5 ? h("span", { class: "tag" }, "像") : null)));
+      h("b", {}, r.name || T("（没名字）")), h("small", {}, partInfo(r)),
+      matchPart(r, t.name, role).score >= 1.5 ? h("span", { class: "tag" }, T("像")) : null)));
     const m = matchPart(rows[sel], t.name, role), gm = GM_DRUMS[role];
     const ps = rows[sel].drum && gm && rows[sel].pitches ? gm.filter((p) => rows[sel].pitches.includes(p)) : [];
     onlyRow.hidden = !(ps.length && rows[sel].pitches.some((p) => !ps.includes(p)));
-    onlyRow.lastChild.textContent = ` 这条鼓轨里只要${roleName}的音（${ps.join("、")} 号）`;
+    onlyRow.lastChild.textContent = T(" 这条鼓轨里只要{role}的音（{list} 号）", { role: roleName, list: ps.join(T("、")) });
     only.checked = !!m.pitches || only.checked;
     onlyRow.dataset.ps = ps.join(",");
   };
@@ -500,8 +508,8 @@ async function chooseScorePart(t, url) {
     setScore(t, spec);
   };
   draw();
-  openModal(h("h2", {}, `「${t.name}」接哪一条`), h("p", { class: "desc" }, `${assetName(url)} 里有 ${rows.length} 条。挑跟这条分轨弹的是同一样的那条（双击直接接上）。`),
-    list, onlyRow, h("div", { class: "btns" }, h("button", { onclick: closeModal }, "算了"), h("button", { class: "hot", onclick: ok }, "接上")));
+  openModal(h("h2", {}, T("「{name}」接哪一条", { name: t.name })), h("p", { class: "desc" }, T("{file} 里有 {n} 条。挑跟这条分轨弹的是同一样的那条（双击直接接上）。", { file: assetName(url), n: rows.length })),
+    list, onlyRow, h("div", { class: "btns" }, h("button", { onclick: closeModal }, T("算了")), h("button", { class: "hot", onclick: ok }, T("接上"))));
 }
 // 谱跟歌开头不齐：同一份谱接的几条一起挪（一份谱就是一条时间线）。「自动对齐」是去掉手写的 shift，分析时照声音算
 function shiftScore(t) {
@@ -514,14 +522,14 @@ function shiftScore(t) {
     closeModal(); commit(); renderTracks();
     await save();
   };
-  openModal(h("h2", {}, `「${t.name}」的谱挪早挪晚`),
-    h("p", { class: "desc" }, `谱跟歌开头不齐时（音频前面多一段空白、谱带了预备拍），整份谱一起挪：正数往后挪（音出得晚一点），负数往前挪。` +
-      (same.length > 1 ? `同一份谱接的 ${same.length} 条（${same.map((x) => x.name).join("、")}）一起挪。` : "")),
-    h("p", { class: "desc" }, "现在：" + shiftDesc(t)),
-    h("div", { style: "display:flex;gap:6px;align-items:center;margin:8px 0" }, nudge(-0.1), nudge(-0.01), inp, h("span", {}, "秒"), nudge(0.01), nudge(0.1)),
-    h("div", { class: "btns" }, h("button", { onclick: closeModal }, "算了"),
-      h("button", { title: "去掉手动挪的，分析时照声音自己对齐", onclick: () => apply(null) }, "自动对齐"),
-      h("button", { class: "hot", onclick: () => apply(Math.round((+inp.value || 0) * 100) / 100) }, "照这个挪")));
+  openModal(h("h2", {}, T("「{name}」的谱挪早挪晚", { name: t.name })),
+    h("p", { class: "desc" }, T("谱跟歌开头不齐时（音频前面多一段空白、谱带了预备拍），整份谱一起挪：正数往后挪（音出得晚一点），负数往前挪。") +
+      (same.length > 1 ? T("同一份谱接的 {n} 条（{list}）一起挪。", { n: same.length, list: same.map((x) => x.name).join(T("、")) }) : "")),
+    h("p", { class: "desc" }, T("现在：{s}", { s: shiftDesc(t) })),
+    h("div", { style: "display:flex;gap:6px;align-items:center;margin:8px 0" }, nudge(-0.1), nudge(-0.01), inp, h("span", {}, T("秒")), nudge(0.01), nudge(0.1)),
+    h("div", { class: "btns" }, h("button", { onclick: closeModal }, T("算了")),
+      h("button", { title: T("去掉手动挪的，分析时照声音自己对齐"), onclick: () => apply(null) }, T("自动对齐")),
+      h("button", { class: "hot", onclick: () => apply(Math.round((+inp.value || 0) * 100) / 100) }, T("照这个挪"))));
   inp.focus();
 }
 // 写进项目、存一下：谱变了服务那边算出要重新分析，存完自动分析
@@ -547,7 +555,7 @@ function addElement(type, track, opts = {}) {
   const c = { type, ...(opts.cfg || {}) };
   const k = mainTrackKey(type);
   if (track && k && c[k] == null) c[k] = trackParams(type)[0].kind === "tracks" ? [track] : track;
-  if (type === "panel" && c.label == null) c.label = "我弹琴";
+  if (type === "panel" && c.label == null) c.label = T("我弹琴");
   const rank = RANK[type] ?? 5;
   let at = S.P.elements.length;
   for (let i = S.P.elements.length - 1; i >= 0; i--) { if ((RANK[S.P.elements[i].type] ?? 5) <= rank) { at = i + 1; break; } if (i === 0) at = 0; }
@@ -609,7 +617,7 @@ function fxPicker(track, first) {
     suggest: (type) => suggestCfg(type, track), standIn: () => track || busiestTrack(), backdrop: backdropFor,
     suits: (type) => !!(track && fitParam(type, track, true)),
     count: (type) => S.P.elements.filter((c) => c.type === type).length, colorOf,
-    onAdd: (type, cfg) => { addElement(type, null, { cfg }); toast(`加上了「${EFFECTS[type].name}${cfg.style ? " · " + styleName({ type, ...cfg }) : ""}」，右边能接着调`, "ok"); },
+    onAdd: (type, cfg) => { addElement(type, null, { cfg }); toast(T("加上了「{name}」，右边能接着调", { name: EFFECTS[type].name + (cfg.style ? " · " + styleName({ type, ...cfg }) : "") }), "ok"); },
   });
 }
 
@@ -619,16 +627,16 @@ function eachRef(fn) {   // fn(obj, key, isList)
   if (S.P.pump && S.P.pump.track) fn(S.P.pump, "track", false);
 }
 function renameTrack(old) {
-  const nn = (prompt("改成什么名字？", old) || "").trim();
+  const nn = (prompt(T("改成什么名字？"), old) || "").trim();
   if (!nn || nn === old) return;
-  if (S.P.tracks.some((t) => t.name === nn)) return toast("已经有一条叫这个名字了", "err");
+  if (S.P.tracks.some((t) => t.name === nn)) return toast(T("已经有一条叫这个名字了"), "err");
   S.P.tracks.find((t) => t.name === old).name = nn;
   if (S.look.delete(old)) S.look.add(nn);
   eachRef((o, k, list) => { if (list) o[k] = o[k].map((x) => (x === old ? nn : x)); else if (o[k] === old) o[k] = nn; });
   afterTracks();
 }
 function removeTrack(name) {
-  if (!confirm(`去掉「${name}」这条分轨？\n画面里跟着它的效果会变成不跟任何轨（效果本身留着）。可以撤销。`)) return;
+  if (!confirm(T("去掉「{name}」这条分轨？\n画面里跟着它的效果会变成不跟任何轨（效果本身留着）。可以撤销。", { name }))) return;
   S.P.tracks = S.P.tracks.filter((t) => t.name !== name);
   S.look.delete(name);
   eachRef((o, k, list) => { if (list) o[k] = o[k].filter((x) => x !== name); else if (o[k] === name) delete o[k]; });
@@ -686,16 +694,16 @@ function select(i) {
 // 「效果」页：上面是画面里摆了哪些东西（上面的盖住下面的），选中一样时下面是它的参数，中间那道线拖着改列表多高
 const LIST_H = "声声入画.效果列表高";
 function renderFx(pane) {
-  if (S.P.guide) pane.append(h("button", { class: "small", style: "margin-bottom:8px; align-self:flex-start", onclick: () => showTab("guide") }, "← 回到「跟着搭」"));
-  pane.append(h("div", { class: "sec" }, h("b", {}, "画面里的东西"), h("small", {}, "上面的盖住下面的，拖着换上下"), h("span", { class: "sp" }),
-    h("button", { class: "small hot", onclick: () => fxPicker(null) }, "+ 加一样")));
+  if (S.P.guide) pane.append(h("button", { class: "small", style: "margin-bottom:8px; align-self:flex-start", onclick: () => showTab("guide") }, T("← 回到「跟着搭」")));
+  pane.append(h("div", { class: "sec" }, h("b", {}, T("画面里的东西")), h("small", {}, T("上面的盖住下面的，拖着换上下")), h("span", { class: "sp" }),
+    h("button", { class: "small hot", onclick: () => fxPicker(null) }, T("+ 加一样"))));
   const els = S.P.elements, has = !!(S.sel && els[S.sel.i]);
   const list = h("div", { class: "fxlist", onscroll: () => (S.fxTop = list.scrollTop) });
   let saved = 0;
   try { saved = +localStorage.getItem(LIST_H) || 0; } catch (e) { /* 记不住就用默认的高 */ }
   if (has) list.style.height = (saved || 250) + "px";
   for (let i = els.length - 1; i >= 0; i--) list.append(fxRow(i));
-  if (!els.length) list.append(h("p", { class: "hint", style: "padding:10px 12px" }, "画面里还什么都没有：点「+ 加一样」，或者去「跟着搭」一步步加。"));
+  if (!els.length) list.append(h("p", { class: "hint", style: "padding:10px 12px" }, T("画面里还什么都没有：点「+ 加一样」，或者去「跟着搭」一步步加。")));
   pane.append(list);
   requestAnimationFrame(() => {   // 接着上回滚到的地方；选中的那行要是被收矮的列表挡住了，滚到看得见
     list.scrollTop = S.fxTop || 0;
@@ -706,10 +714,10 @@ function renderFx(pane) {
     }
   });
   if (!has) {
-    pane.append(h("p", { class: "hint fxhint" }, "点一样东西来调它（也可以点左边分轨下面的小标签）。图片块、视频块、圈、歌词、光柱、横线选中后，画面上会出一个框，拖着摆、拖角改大小。"));
+    pane.append(h("p", { class: "hint fxhint" }, T("点一样东西来调它（也可以点左边分轨下面的小标签）。图片块、视频块、圈、歌词、光柱、横线选中后，画面上会出一个框，拖着摆、拖角改大小。")));
     return;
   }
-  const split = h("div", { class: "split", title: "上下拖着改列表多高" }, h("i"));
+  const split = h("div", { class: "split", title: T("上下拖着改列表多高") }, h("i"));
   split.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     split.setPointerCapture(e.pointerId);
@@ -725,7 +733,7 @@ function renderFx(pane) {
   pane.append(split, insp);
   requestAnimationFrame(() => { insp.scrollTop = S.inspTop || 0; });
   const i = S.sel.i, c = els[i], E = EFFECTS[c.type];
-  if (!E) { insp.append(h("p", {}, "认不得的效果：" + c.type)); return; }
+  if (!E) { insp.append(h("p", {}, T("认不得的效果：{type}", { type: c.type }))); return; }
   insp.append(h("h3", {}, E.name), h("p", { class: "desc" }, E.desc));
   const onSet = (p) => (live) => {
     S.scene.rebuild(i); S.redraw = true; placeOverlay();
@@ -735,7 +743,7 @@ function renderFx(pane) {
   const look = c.style || styleParam(c.type)?.def;
   const shown = E.params.filter((q) => !q.only || q.only.includes(look));   // 只对别的样子有用的不列
   const lookHit = LOOKS.find((l) => l[0] === S.P.look)?.[3].hit;            // 漫画块：没写打击感的照画风画 1
-  const opt = (p) => (p.key === "hit" && lookHit ? { def: S.scene.hitOf({}), tag: "跟画风" } : undefined);
+  const opt = (p) => (p.key === "hit" && lookHit ? { def: S.scene.hitOf({}), tag: T("跟画风"), what: T("画风") } : undefined);
   // 这一样自己的画风：这个样子两种都画得出才列；霓虹灯没有打击感可调，打击感只在漫画块时列
   const lookCtl = !NO_LOOK.has(c.type) && shown.some((q) => q.key === "hit") ? lookControl(c, onSet({ kind: "style" })) : null;
   if (lookCtl && !shown.some((q) => q.kind === "style" && !q.adv)) insp.append(lookCtl);
@@ -747,7 +755,7 @@ function renderFx(pane) {
     if (p.kind === "style" && lookCtl) insp.append(lookCtl);
   }
   const adv = shown.filter((q) => q.adv);
-  if (adv.length) insp.append(h("details", {}, h("summary", {}, "细调"), adv.map((p) => control(p, c, onSet(p), opt(p)))));
+  if (adv.length) insp.append(h("details", {}, h("summary", {}, T("细调")), adv.map((p) => control(p, c, onSet(p), opt(p)))));
 }
 // 效果设置里「样子」那栏是这一样自己的；播放头所在的段把这一种换了样子时，旁边淡淡提一句，省得改了画面不变以为坏了
 function secNote(ctl, c) {
@@ -760,7 +768,7 @@ function markStyle(t) { const n = S.styNote; if (n && n.note.isConnected) styNot
 function styNoteSay(n, t) {
   const p = STYLE_KINDS[n.c.type], v = S.scene.styleIn(S.scene.sectionAt(t), n.c);
   const nm = p && v !== (n.c.style || p.def) ? p.options.find((o) => o[0] === v)?.[1] : null;
-  const txt = nm ? `这一段换成了「${nm}」（在分段里改）` : "";
+  const txt = nm ? T("这一段换成了「{name}」（在分段里改）", { name: nm }) : "";
   if (n.note.textContent !== txt) { n.note.textContent = txt; n.note.hidden = !txt; }
 }
 // 图片块、视频块的打击感是跟着底鼓弹不弹，不是两种画法：不列画风，打击感照旧
@@ -773,8 +781,8 @@ function lookControl(c, onSet) {
     if (v === "") delete c.hit; else if (v === "neon") c.hit = 0; else if (!(c.hit > 0)) c.hit = 1;
     onSet(false);
   };
-  const opts = [["", "跟整体", `现在整体是「${whole[1]}」（在「整体」页换）`], ["neon", "霓虹灯", "黑底上发光的灯管"], ["pop", "漫画块", "实心的色块带暗边，打击感能调多猛"]];
-  return h("div", { class: "pr" }, h("label", {}, "画风", h("i", {}, "这一样单独挑，能跟别的混着搭；整张画的发光、颗粒这些后期照「整体」页")),
+  const opts = [["", T("跟整体"), T("现在整体是「{name}」（在「整体」页换）", { name: whole[1] })], ["neon", T("霓虹灯"), T("黑底上发光的灯管")], ["pop", T("漫画块"), T("实心的色块带暗边，打击感能调多猛")]];
+  return h("div", { class: "pr" }, h("label", {}, T("画风"), h("i", {}, T("这一样单独挑，能跟别的混着搭；整张画的发光、颗粒这些后期照「整体」页"))),
     h("div", { class: "styles" }, opts.map(([id, nm, ds]) => h("button", { class: cur === id ? "on" : "", title: ds, onclick: () => set(id) }, nm, h("small", {}, ds)))));
 }
 // 这一样单独挑的画风跟整体不一样时，列表那行标出来（这个样子画不出两种的不标）
@@ -792,20 +800,20 @@ function fxRow(i) {
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   const mine = S.pin && tracks.includes(S.pin);
   const what = tracks.length ? tracks.map((n) => h("span", { class: "tk" }, h("i", { style: `background:${colorOf(n)}` }), n))
-    : h("span", { class: "tk none" }, c.type === "image" || c.type === "panel" ? assetName(c.src) || "还没放东西" : "还没跟哪条轨");
+    : h("span", { class: "tk none" }, c.type === "image" || c.type === "panel" ? assetName(c.src) || T("还没放东西") : T("还没跟哪条轨"));
   const row = h("div", { class: "fx" + (S.sel && S.sel.i === i ? " sel" : "") + (c.off ? " off" : "") + (mine ? " mine" : ""), style: mine ? `--pc:${colorOf(S.pin)}` : null,
     draggable: "true", "data-i": String(i), onclick: () => select(i) },
     fxIcon(c.type),
     h("div", { class: "nm" }, h("div", { class: "t1" }, h("b", {}, E.name), styleName(c) && styleParam(c.type)?.options.length > 1 ? h("span", { class: "sty" }, styleName(c)) : null,
-      ownLook(c) ? h("span", { class: "sty", title: "这一样单独挑的画风，跟整体不一样" }, ownLook(c)) : null),
+      ownLook(c) ? h("span", { class: "sty", title: T("这一样单独挑的画风，跟整体不一样") }, ownLook(c)) : null),
       h("div", { class: "t2" }, what)),
     h("div", { class: "tools" },
-      h("button", { title: "往上一层（盖住别的）", onclick: stop(() => moveEl(i, 1)) }, "↑"),
-      h("button", { title: "往下一层", onclick: stop(() => moveEl(i, -1)) }, "↓"),
-      h("button", { title: "复制一份", onclick: stop(() => dupEl(i)) }, "⧉"),
-      h("button", { title: "删掉（可以撤销）", onclick: stop(() => delEl(i)) }, "✕")),
+      h("button", { title: T("往上一层（盖住别的）"), onclick: stop(() => moveEl(i, 1)) }, "↑"),
+      h("button", { title: T("往下一层"), onclick: stop(() => moveEl(i, -1)) }, "↓"),
+      h("button", { title: T("复制一份"), onclick: stop(() => dupEl(i)) }, "⧉"),
+      h("button", { title: T("删掉（可以撤销）"), onclick: stop(() => delEl(i)) }, "✕")),
     h("button", { class: "switch" + (c.off ? "" : " on"), role: "switch", "aria-checked": c.off ? "false" : "true",
-      title: c.off ? "关着：点一下打开" : "开着：点一下先关掉（不删）", onclick: stop(() => toggleOff(i)) }, h("i")));
+      title: c.off ? T("关着：点一下打开") : T("开着：点一下先关掉（不删）"), onclick: stop(() => toggleOff(i)) }, h("i")));
   // 拖着换层：放在哪一行的上半截就摆在它上面（盖住它），下半截就摆在它下面
   row.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", String(i)); e.dataTransfer.effectAllowed = "move"; S.dragFx = i; requestAnimationFrame(() => row.classList.add("dragging")); });
   row.addEventListener("dragend", () => { row.classList.remove("dragging"); S.dragFx = null; for (const r of document.querySelectorAll(".fx.above, .fx.below")) r.classList.remove("above", "below"); });
@@ -860,7 +868,7 @@ function delEl(i) {
   }
   S.sel = null; S.redraw = true;
   commit(); renderTracks(); renderPane(); placeOverlay();
-  toast("删了，Ctrl+Z 能找回来");
+  toast(T("删了，Ctrl+Z 能找回来"));
 }
 
 // One setting row. obj[p.key] is the value; missing means the default. opt.def / opt.tag: a default that follows
@@ -873,6 +881,10 @@ function control(p, obj, onSet, opt = {}) {
     onSet(live);
   };
   const label = h("label", {}, p.label, p.hint ? h("i", {}, p.hint) : null);
+  // 参数名、数值在一行的几种：中文说明跟参数名叠在左栏；英文说明长，左栏会挤成又窄又高的一条，挪到整行下面占满宽
+  const row = (...kids) => LANG === "en" && p.hint
+    ? [h("div", { class: "row" }, h("label", {}, p.label), ...kids), h("i", { class: "under" }, p.hint)]
+    : [h("div", { class: "row" }, label, ...kids)];
   const wrap = h("div", { class: "pr" });
   switch (p.kind) {
     case "style":
@@ -880,13 +892,13 @@ function control(p, obj, onSet, opt = {}) {
         h("button", { class: (cur() || p.def) === id ? "on" : "", title: ds || "", onclick: () => set(id === p.def ? undefined : id) }, nm, ds ? h("small", {}, ds) : null))));
       break;
     case "track":
-      wrap.append(label, selectEl([["", "（不跟）"], ...S.P.tracks.map((t) => [t.name, t.name])], cur() || "", (v) => set(v || undefined)));
+      wrap.append(label, selectEl([["", T("（不跟）")], ...S.P.tracks.map((t) => [t.name, t.name])], cur() || "", (v) => set(v || undefined)));
       break;
     case "tracks": {
       const list = [].concat(cur() || []);
       wrap.append(label,
-        h("div", { class: "chips" }, list.map((n) => h("span", { class: "chip" }, n, h("b", { title: "不跟这条了", onclick: () => set(list.filter((x) => x !== n)) }, "×")))),
-        selectEl([["", "+ 再跟一条"], ...S.P.tracks.filter((t) => !list.includes(t.name)).map((t) => [t.name, t.name])], "", (v) => v && set([...list, v])));
+        h("div", { class: "chips" }, list.map((n) => h("span", { class: "chip" }, n, h("b", { title: T("不跟这条了"), onclick: () => set(list.filter((x) => x !== n)) }, "×")))),
+        selectEl([["", T("+ 再跟一条")], ...S.P.tracks.filter((t) => !list.includes(t.name)).map((t) => [t.name, t.name])], "", (v) => v && set([...list, v])));
       break;
     }
     case "num": case "int": {
@@ -896,34 +908,34 @@ function control(p, obj, onSet, opt = {}) {
       const box = h("input", { type: "number", class: "nv", step: String(p.step), value: show(v0) });
       const rng = h("input", { type: "range", min: String(p.min), max: String(p.max), step: String(p.step), value: String(v0) });
       const fill = () => rng.style.setProperty("--p", `${(100 * (+rng.value - p.min)) / (p.max - p.min || 1)}%`);   // 浅色几套画拖过的那截
-      const tag = opt.tag ? h("span", { class: "follow", title: `没单独调过，照${opt.tag.slice(1)}来；拖了就是这一样自己的` }, opt.tag) : null;
+      const tag = opt.tag ? h("span", { class: "follow", title: T("没单独调过，照{what}来；拖了就是这一样自己的", { what: opt.what || opt.tag.slice(1) }) }, opt.tag) : null;
       const mine = (yes) => { if (tag) tag.hidden = yes; };
       mine(obj[p.key] != null);
       fill();
       rng.addEventListener("input", () => { fill(); mine(true); box.value = show(+rng.value); set(+rng.value, true); });
       rng.addEventListener("change", () => set(+rng.value));
       box.addEventListener("change", () => { let v = +box.value; if (!isFinite(v)) return; if (p.kind === "int") v = Math.round(v); rng.value = v; fill(); mine(true); set(v); });
-      const rs = h("button", { class: "rs", title: opt.tag ? `回到默认（${opt.tag}：${def}）` : `回到默认（${p.def}）`, onclick: () => { rng.value = def; fill(); box.value = show(def); mine(false); set(undefined); } }, "↺");
-      wrap.append(h("div", { class: "row" }, label, tag, box, rs), rng);
+      const rs = h("button", { class: "rs", title: opt.tag ? T("回到默认（{tag}：{v}）", { tag: opt.tag, v: def }) : T("回到默认（{v}）", { v: p.def }), onclick: () => { rng.value = def; fill(); box.value = show(def); mine(false); set(undefined); } }, "↺");
+      wrap.append(...row(tag, box, rs), rng);
       break;
     }
     case "color": {
       const pal = S.scene.palAt(audio().currentTime);
       wrap.append(label, h("div", { class: "sw" }, COLOR_SLOTS.map(([k, name]) =>
-        h("button", { class: cur() === k ? "on" : "", title: `这一段的${name}（每段换颜色时跟着换）`, style: `background:${rgb(pal[k])}`, onclick: () => set(k) }, name))));
+        h("button", { class: cur() === k ? "on" : "", title: T("这一段的{name}（每段换颜色时跟着换）", { name }), style: `background:${rgb(pal[k])}`, onclick: () => set(k) }, name))));
       break;
     }
     case "area": {   // 范围框：在画面上拖；这里只说框没框过，↺ 回到原来那一整片
       const has = Array.isArray(obj[p.key]);
-      wrap.append(h("div", { class: "row" }, label, h("span", { class: "follow" }, has ? "框了一块" : "整片（在画面上拖框改）"),
-        has ? h("button", { class: "rs", title: "回到原来那一整片", onclick: () => set(undefined) }, "↺") : null));
+      wrap.append(...row(h("span", { class: "follow" }, has ? T("框了一块") : T("整片（在画面上拖框改）")),
+        has ? h("button", { class: "rs", title: T("回到原来那一整片"), onclick: () => set(undefined) }, "↺") : null));
       break;
     }
     case "hex": {
       const inp = h("input", { type: "color", value: cur() || "#000000" });
       inp.addEventListener("input", () => set(inp.value, true));
       inp.addEventListener("change", () => set(inp.value));
-      wrap.append(h("div", { class: "row" }, label, inp));
+      wrap.append(...row(inp));
       break;
     }
     case "text": {
@@ -934,7 +946,7 @@ function control(p, obj, onSet, opt = {}) {
     }
     case "font": {
       const fams = (S.P.fonts || []).map((f) => f.family);
-      wrap.append(label, selectEl([["", "（系统字体）"], ...fams.map((f) => [f, f]), ["+", "+ 加一个字体文件…"]], cur() || "", async (v) => {
+      wrap.append(label, selectEl([["", T("（系统字体）")], ...fams.map((f) => [f, f]), ["+", T("+ 加一个字体文件…")]], cur() || "", async (v) => {
         if (v !== "+") return set(v || undefined);
         const a = await pickAsset("font");
         if (!a) return renderPane();
@@ -948,17 +960,17 @@ function control(p, obj, onSet, opt = {}) {
     case "image": case "video": {
       const has = cur();
       wrap.append(label, h("div", { class: "file" },
-        h("span", { title: has ? S.names[+/\d+$/.exec(has)] || has : "" }, has ? assetName(has) : "（还没放）"),
+        h("span", { title: has ? S.names[+/\d+$/.exec(has)] || has : "" }, has ? assetName(has) : T("（还没放）")),
         h("button", { class: "small", onclick: async () => {
           const a = await pickAsset(p.kind);
           if (!a) return;
           try {
             if (p.kind === "image") S.scene.assets.images[a.url] = await loadImage(a.url);
             else S.scene.assets.videos[a.url] = await loadVideo(a.url);
-          } catch (e) { return toast("打不开这个文件：" + base(a.path), "err"); }
+          } catch (e) { return toast(T("打不开这个文件：{name}", { name: base(a.path) }), "err"); }
           set(a.url);
-        } }, has ? "换…" : "选…"),
-        has ? h("button", { class: "small", onclick: () => set(undefined) }, "去掉") : null));
+        } }, has ? T("换…") : T("选…")),
+        has ? h("button", { class: "small", onclick: () => set(undefined) }, T("去掉")) : null));
       break;
     }
   }
@@ -970,7 +982,7 @@ async function pickAsset(kind) {
   const r = await api("/api/pick", { kind });
   if (!r.path) return null;
   const a = await api("/api/import", { kind: kind === "audio" ? "stem" : kind, path: r.path });
-  if (!a.ok) { toast(a.error || "加不进来", "err"); return null; }
+  if (!a.ok) { toast(a.error || T("加不进来"), "err"); return null; }
   S.names = await api("/api/assets");
   return a;
 }
@@ -1037,13 +1049,13 @@ async function guideAdd(it, sel, asset) {
       try {
         if (it.file === "image") S.scene.assets.images[asset.url] = await loadImage(asset.url);
         else S.scene.assets.videos[asset.url] = await loadVideo(asset.url);
-      } catch (e) { return toast("打不开这个文件", "err"); }
+      } catch (e) { return toast(T("打不开这个文件"), "err"); }
       cfg.src = asset.url;
     }
     addElement(it.type, null, { cfg, stay: true });
   }
   if (it.global) { commit(); renderTracks(); renderPane(); S.redraw = true; }
-  toast("加上了：" + label, "ok");
+  toast(T("加上了：{name}", { name: label }), "ok");
 }
 function guideAll() {
   let n = 0;
@@ -1065,13 +1077,13 @@ function guideAll() {
   S.sel = null; S.tlBg = null; S.secSel = null;
   S.scene.applyGlobals(); S.scene.rebuildAll(); S.scene.rebuildCamera();
   commit(); renderTracks(); renderPane(); S.redraw = true;
-  const did = [n ? `照建议加上了 ${n} 样` : "", cut ? `照乐器进出分了 ${cut + 1} 段、同一类的段配同一套颜色` : "", shots ? `给 ${shots} 段排了镜头和转场` : ""].filter(Boolean);
-  toast(did.length ? did.join("，") : "能加的都加过了", "ok");
+  const did = [n ? T("照建议加上了 {n} 样", { n }) : "", cut ? T("照乐器进出分了 {n} 段、同一类的段配同一套颜色", { n: cut + 1 }) : "", shots ? T("给 {n} 段排了镜头和转场", { n: shots }) : ""].filter(Boolean);
+  toast(did.length ? did.join(T("，")) : T("能加的都加过了"), "ok");
 }
 function renderGuide(pane) {
-  pane.append(h("div", { class: "sec" }, h("b", {}, "跟着搭"), h("span", { class: "sp" }),
-    h("button", { class: "small", title: "下面每一步照建议都加上（图和片子除外）；还只有一段的歌，也照乐器进出分段、配颜色、排镜头", onclick: () => { if (confirm("照建议把还没加的都加上？还只有一段的话，也照乐器进出分段、同一类的段配同一套颜色、排好镜头和转场。加完都还能改，Ctrl+Z 能撤回。")) guideAll(); } }, "全部照建议加上")));
-  pane.append(h("p", { class: "desc" }, "照顺序一样样加，每加一样画面里马上就有。每样建议跟哪条分轨，是照分轨「是什么」猜的，可以换。全照建议加完，就是一整套搭好的画面。加上以后点「去调」能细调。"));
+  pane.append(h("div", { class: "sec" }, h("b", {}, T("跟着搭")), h("span", { class: "sp" }),
+    h("button", { class: "small", title: T("下面每一步照建议都加上（图和片子除外）；还只有一段的歌，也照乐器进出分段、配颜色、排镜头"), onclick: () => { if (confirm(T("照建议把还没加的都加上？还只有一段的话，也照乐器进出分段、同一类的段配同一套颜色、排好镜头和转场。加完都还能改，Ctrl+Z 能撤回。"))) guideAll(); } }, T("全部照建议加上"))));
+  pane.append(h("p", { class: "desc" }, T("照顺序一样样加，每加一样画面里马上就有。每样建议跟哪条分轨，是照分轨「是什么」猜的，可以换。全照建议加完，就是一整套搭好的画面。加上以后点「去调」能细调。")));
   GUIDE.forEach((st, si) => {
     const items = st.items || [];
     const allDone = items.length && items.every(guideDone);
@@ -1080,7 +1092,7 @@ function renderGuide(pane) {
       h("p", { class: "desc" }, st.desc));
     items.forEach((it, ii) => {
       if (it.type === "lyrics" && !S.lyrics.length) {       // 没有歌词：这一样先不给加，歌名卡照样能加
-        card.append(h("p", { class: "hint" }, "这首还没有歌词。"), h("button", { class: "small", onclick: () => showTab("lyr") }, "去放歌词"));
+        card.append(h("p", { class: "hint" }, T("这首还没有歌词。")), h("button", { class: "small", onclick: () => showTab("lyr") }, T("去放歌词")));
         return;
       }
       const key = si + "." + ii, done = guideDone(it), sel = guideSel(key, it);
@@ -1089,9 +1101,9 @@ function renderGuide(pane) {
       const head = h("div", { class: "gh" }, h("b", {}, label), h("span", { class: "sp" }));
       row.append(head);
       if (done) {
-        head.append(h("span", { class: "ok" }, "✓ 加上了"), it.global
-          ? h("button", { class: "small", onclick: () => showTab("all") }, "去调")
-          : h("button", { class: "small", onclick: () => select(guideFind(it)) }, "去调"));
+        head.append(h("span", { class: "ok" }, T("✓ 加上了")), it.global
+          ? h("button", { class: "small", onclick: () => showTab("all") }, T("去调"))
+          : h("button", { class: "small", onclick: () => select(guideFind(it)) }, T("去调")));
         card.append(row);
         return;
       }
@@ -1102,31 +1114,31 @@ function renderGuide(pane) {
           const list = sel[p.key];
           row.append(h("div", { class: "gs" }, h("span", {}, p.label),
             h("div", { class: "chips" }, list.map((n) => h("span", { class: "chip" }, n, h("b", { onclick: () => { sel[p.key] = list.filter((x) => x !== n); renderPane(); } }, "×"))),
-              selectEl([["", list.length ? "+ 再跟一条" : "（不跟，点这里挑）"], ...names.filter((n) => !list.includes(n)).map((n) => [n, n])], "", (v) => { if (v) { sel[p.key] = [...list, v]; renderPane(); } }))));
+              selectEl([["", list.length ? T("+ 再跟一条") : T("（不跟，点这里挑）")], ...names.filter((n) => !list.includes(n)).map((n) => [n, n])], "", (v) => { if (v) { sel[p.key] = [...list, v]; renderPane(); } }))));
         } else {
           row.append(h("div", { class: "gs" }, h("span", {}, p.label),
-            selectEl([["", "（不跟）"], ...names.map((n) => [n, n])], sel[p.key] || "", (v) => { sel[p.key] = v; })));
+            selectEl([["", T("（不跟）")], ...names.map((n) => [n, n])], sel[p.key] || "", (v) => { sel[p.key] = v; })));
         }
-        if (!c.length) row.append(h("div", { class: "gnone" }, `这首没认出「${it.slots[p.key].map((r) => (ROLE_NAMES.find((x) => x[0] === r) || [r, r])[1]).join("、")}」这类分轨，可以自己挑一条，或者不跟。`));
+        if (!c.length) row.append(h("div", { class: "gnone" }, T("这首没认出「{kinds}」这类分轨，可以自己挑一条，或者不跟。", { kinds: it.slots[p.key].map((r) => (ROLE_NAMES.find((x) => x[0] === r) || [r, r])[1]).join(T("、")) })));
       }
       if (it.file) {
         const kind = it.file;
         const take = async (a) => { if (a) await guideAdd(it, sel, a); };
         head.append(
-          it.fileOptional ? h("button", { class: "small", title: "先放琴键占位，片子拍了再换", onclick: () => guideAdd(it, sel, null) }, "先加占位") : null,
-          h("button", { class: "small hot", onclick: async () => take(await pickAsset(kind)) }, kind === "image" ? "选图…" : "选片子…"));
-        row.append(dropZone(kind === "image" ? "或者把图拖到这里（透明底的 png 最好）" : "或者把片子拖到这里", kind === "image" ? /\.(png|webp|jpe?g)$/i : /\.(mp4|mov|mkv|webm)$/i,
-          async (files) => { try { toast("在传……"); const a = await upload(kind, files[0]); S.names = await api("/api/assets"); await take(a); } catch (e) { toast(e.message, "err"); } }));
+          it.fileOptional ? h("button", { class: "small", title: T("先放琴键占位，片子拍了再换"), onclick: () => guideAdd(it, sel, null) }, T("先加占位")) : null,
+          h("button", { class: "small hot", onclick: async () => take(await pickAsset(kind)) }, kind === "image" ? T("选图…") : T("选片子…")));
+        row.append(dropZone(kind === "image" ? T("或者把图拖到这里（透明底的 png 最好）") : T("或者把片子拖到这里"), kind === "image" ? /\.(png|webp|jpe?g)$/i : /\.(mp4|mov|mkv|webm)$/i,
+          async (files) => { try { toast(T("在传……")); const a = await upload(kind, files[0]); S.names = await api("/api/assets"); await take(a); } catch (e) { toast(e.message, "err"); } }));
       } else {
-        head.append(h("button", { class: "small hot", onclick: () => guideAdd(it, sel) }, it.global ? "打开" : "加上"));
+        head.append(h("button", { class: "small hot", onclick: () => guideAdd(it, sel) }, it.global ? T("打开") : T("加上")));
       }
       card.append(row);
     });
-    if (st.action === "colors") card.append(h("button", { class: "small hot", onclick: () => showTab("col") }, "去分段"));
-    if (st.action === "export") card.append(h("button", { class: "small hot", onclick: exportDialog }, "出视频…"));
+    if (st.action === "colors") card.append(h("button", { class: "small hot", onclick: () => showTab("col") }, T("去分段")));
+    if (st.action === "export") card.append(h("button", { class: "small hot", onclick: exportDialog }, T("出视频…")));
     pane.append(card);
   });
-  pane.append(h("p", { style: "margin-top:14px" }, h("button", { class: "small", onclick: () => { delete S.P.guide; commit(); showTab("fx"); } }, "搭好了，以后打开先看「效果」页")));
+  pane.append(h("p", { style: "margin-top:14px" }, h("button", { class: "small", onclick: () => { delete S.P.guide; commit(); showTab("fx"); } }, T("搭好了，以后打开先看「效果」页"))));
 }
 
 // ---------------------------------------------------------------- colors and sections
@@ -1138,19 +1150,20 @@ const SEC_LEAD = 0.8;   // a section's ▶ starts this far before it, so the cha
 const SUGGEST_DB = 42 / 255;          // one step of mix.energy in dB (analyze.py normalize_db: span 42)
 const SUGGEST_LOW = 2, SUGGEST_CLIFF = 10, SUGGEST_SHORT = 4;   // 比中间那段轻这么多 dB 算轻；比上一段一下掉这么多 dB 算突然静；不到这么多秒算短
 const SUGGEST = {
-  high: { name: "最响的几段", how: "比起中间那段更靠近最响那段，多半是副歌", shots: ["close", "near"], wipes: ["burst"] },
-  cliff: { name: "突然静下来的", how: `比上一段一下轻了 ${SUGGEST_CLIFF} dB 以上`, shots: ["close"], wipes: ["crack", ""] },
-  build: { name: "蓄力的", how: `不到 ${SUGGEST_SHORT} 秒、后面紧接着最响的段`, shots: ["push"], wipes: [""] },
-  low: { name: "轻的", how: `比中间那段轻 ${SUGGEST_LOW} dB 以上`, shots: ["up", "pull"], wipes: ["rise", "drop"] },
-  mid: { name: "其余的", how: "", shots: ["left", "right"], wipes: ["slash", "slashL"] },
+  high: { name: T("最响的几段"), how: T("比起中间那段更靠近最响那段，多半是副歌"), shots: ["close", "near"], wipes: ["burst"] },
+  cliff: { name: T("突然静下来的"), how: T("比上一段一下轻了 {db} dB 以上", { db: SUGGEST_CLIFF }), shots: ["close"], wipes: ["crack", ""] },
+  build: { name: T("蓄力的"), how: T("不到 {s} 秒、后面紧接着最响的段", { s: SUGGEST_SHORT }), shots: ["push"], wipes: [""] },
+  low: { name: T("轻的"), how: T("比中间那段轻 {db} dB 以上", { db: SUGGEST_LOW }), shots: ["up", "pull"], wipes: ["rise", "drop"] },
+  mid: { name: T("其余的"), how: "", shots: ["left", "right"], wipes: ["slash", "slashL"] },
 };
 const SUGGEST_FIRST = "push", SUGGEST_END = "pull";   // 第一段只排这个镜头；最后两段里轻的那段镜头用这个
 const nameOf = (names, id) => names.find(([v]) => v === id)?.[1] || id;
-const namesOf = (names, ids) => ids.map((x) => nameOf(names, x)).join("、");
-const SUGGEST_TIP = "还只有一段的歌，先照乐器进出自动分段（切在小节头上），同一类的段配同一套颜色。然后照每段在整首里多响来排。"
-  + Object.values(SUGGEST).map((g) => `${g.name}${g.how ? `（${g.how}）` : ""}：镜头 ${namesOf(SHOT_NAMES, g.shots)}，转场 ${namesOf(WIPE_NAMES, g.wipes)}`).join("；")
-  + `。有几样的轮着来。第一段只排镜头「${nameOf(SHOT_NAMES, SUGGEST_FIRST)}」，最后两段里轻的那段用「${nameOf(SHOT_NAMES, SUGGEST_END)}」。`
-  + "只给镜头、转场都还空着的段排，排过的不动；不合适的在下拉里换，或者撤销。";
+const namesOf = (names, ids) => ids.map((x) => nameOf(names, x)).join(T("、"));
+const SUGGEST_TIP = T("还只有一段的歌，先照乐器进出自动分段（切在小节头上），同一类的段配同一套颜色。然后照每段在整首里多响来排。")
+  + Object.values(SUGGEST).map((g) => { const v = { name: g.name, how: g.how, shots: namesOf(SHOT_NAMES, g.shots), wipes: namesOf(WIPE_NAMES, g.wipes) };
+    return g.how ? T("{name}（{how}）：镜头 {shots}，转场 {wipes}", v) : T("{name}：镜头 {shots}，转场 {wipes}", v); }).join(T("；"))
+  + T("。有几样的轮着来。第一段只排镜头「{first}」，最后两段里轻的那段用「{end}」。", { first: nameOf(SHOT_NAMES, SUGGEST_FIRST), end: nameOf(SHOT_NAMES, SUGGEST_END) })
+  + T("只给镜头、转场都还空着的段排，排过的不动；不合适的在下拉里换，或者撤销。");
 // 每段多响：整首的能量曲线在这段里的平均
 function sectionLoudness() {
   const F = S.scene.F, e = F.mix.energy, secs = S.P.sections;
@@ -1163,8 +1176,8 @@ function sectionLoudness() {
   });
 }
 // 每段的画风（sections[k].look）：从这段起换一种，一直用到下一个挑了画风的段；不挑的接着前面。「照建议排上」不排这个，留给人挑
-const SEC_LOOKS = [["", "接着前面", "跟前一段一样；前面都没挑的，是整首的画风（在「整体」页换）"], ...LOOKS.map(([id, nm, ds]) => [id, nm, ds])];
-const SEC_LOOK_TIP = "从这段起换一种画风，一直用到下一个挑了画风的段；这段有转场就跟着那道缝换过去";
+const SEC_LOOKS = [["", T("接着前面"), T("跟前一段一样；前面都没挑的，是整首的画风（在「整体」页换）")], ...LOOKS.map(([id, nm, ds]) => [id, nm, ds])];
+const SEC_LOOK_TIP = T("从这段起换一种画风，一直用到下一个挑了画风的段；这段有转场就跟着那道缝换过去");
 // 挑了画风、样子以后要看得到：播放头不在这一段就挪到段头过了转场的地方（段头 + min(0.8 秒, 段长一半)），在这段里不挪；放着的接着放、停着的还停着
 function showSec(k) {
   const secs = S.P.sections, s = secs[k];
@@ -1174,15 +1187,15 @@ function showSec(k) {
 }
 function secLookCtl(s, k, pick) {
   const sel = namedSelect(SEC_LOOKS, s.look, SEC_LOOK_TIP, (v) => { showSec(k); pick("look", v); });
-  sel.title = SEC_LOOK_TIP + (k > 0 && !s.wipe ? "。这段没有转场，段头那一帧直接换；要一道缝换过去，在「转场」里挑一个" : "");
+  sel.title = SEC_LOOK_TIP + (k > 0 && !s.wipe ? T("。这段没有转场，段头那一帧直接换；要一道缝换过去，在「转场」里挑一个") : "");
   if (s.look) return sel;
   const now = LOOKS.find((l) => l[0] === S.scene.lookAt(k));   // 接着前面的：现在实际是哪种，淡一点写在旁边
-  return [sel, now ? h("span", { class: "none" }, `现在是${now[1]}`) : null];
+  return [sel, now ? h("span", { class: "none" }, T("现在是{name}", { name: now[1] })) : null];
 }
 // 每段的样子（sections[k].style，{种类: 样子 id 或 "own"}）：从这段起这一种效果都换成挑的样子，一直用到下一个挑了这一种的段。
 // 「照建议排上」不排这个。这首里有、又不止一种样子的效果才列；同一种的几样自己的样子都一样时（只有一样也是），「效果自己的」
 // 后面写出是哪个，那个样子不再单列
-const SEC_STYLE_TIP = "点开给这段换样子：从这段起，这一种效果都照挑的样子画，一直用到下一个换了这一种的段；「效果自己的」回到每样效果自己设置里的样子";
+const SEC_STYLE_TIP = T("点开给这段换样子：从这段起，这一种效果都照挑的样子画，一直用到下一个换了这一种的段；「效果自己的」回到每样效果自己设置里的样子");
 function secStyleKinds() {
   return Object.entries(STYLE_KINDS).filter(([type, p]) => p.options.length > 1 && S.P.elements.some((c) => c.type === type)).map(([type, p]) => {
     const owns = [...new Set(S.P.elements.filter((c) => c.type === type).map((c) => c.style || p.def))];
@@ -1190,13 +1203,13 @@ function secStyleKinds() {
   });
 }
 const secStyleOf = (s, K) => { const v = s.style && s.style[K.type]; return v === "own" || K.p.options.some((o) => o[0] === v) ? v : undefined; };   // 认不得的当没写
-const styleWord = (K, v) => (!v || v === "own" || (K.one && v === K.one[0]) ? (K.one ? `效果自己的（${K.one[1]}）` : "效果自己的") : K.p.options.find((o) => o[0] === v)[1]);
+const styleWord = (K, v) => (!v || v === "own" || (K.one && v === K.one[0]) ? (K.one ? T("效果自己的（{name}）", { name: K.one[1] }) : T("效果自己的")) : K.p.options.find((o) => o[0] === v)[1]);
 // 「样子」那个钮：没写时淡淡写「接着前面」，写了的写这段改了什么（太长省略，title 里写全）；点开下面的小面板
 function secStyleBtn(s, k, kinds) {
   const text = kinds.map((K) => [K, secStyleOf(s, K)]).filter(([, v]) => v).map(([K, v]) => `${EFFECTS[K.type].name} ${styleWord(K, v)}`).join(" · ");
-  const tip = SEC_STYLE_TIP + (k > 0 && !s.wipe ? "。这段没有转场，段头那一帧直接换；要一道缝换过去，在「转场」里挑一个" : "");
+  const tip = SEC_STYLE_TIP + (k > 0 && !s.wipe ? T("。这段没有转场，段头那一帧直接换；要一道缝换过去，在「转场」里挑一个") : "");
   return h("button", { class: "stybtn" + (text ? "" : " none") + (S.styOpen === k ? " open" : ""), title: (text ? text + "\n" : "") + tip,
-    onclick: () => { S.styOpen = S.styOpen === k ? null : k; renderPane(); } }, text || "接着前面");
+    onclick: () => { S.styOpen = S.styOpen === k ? null : k; renderPane(); } }, text || T("接着前面"));
 }
 // 小面板：一种一行，名字加一排小钮（接着前面、效果自己的、这种效果的每个样子），挑一下算一步撤销，播放头照挑画风那样挪进这段
 function secStylePanel(s, k, kinds, picked) {
@@ -1210,9 +1223,9 @@ function secStylePanel(s, k, kinds, picked) {
     };
     const btn = (label, on, title, x) => h("button", { class: on ? "on" : "", title, onclick: () => set(x) }, label);
     return h("div", { class: "k" }, h("b", {}, EFFECTS[K.type].name),
-      btn("接着前面", !v, "跟前一段一样；前面都没换过这一种的，是每样效果自己的", undefined),
-      v ? null : h("span", { class: "now" }, `现在是${styleWord(K, prev)}`),
-      btn(styleWord(K, "own"), v === "own" || !!(K.one && v === K.one[0]), K.one ? K.one[2] : "回到每样效果自己设置里的样子", "own"),
+      btn(T("接着前面"), !v, T("跟前一段一样；前面都没换过这一种的，是每样效果自己的"), undefined),
+      v ? null : h("span", { class: "now" }, T("现在是{name}", { name: styleWord(K, prev) })),
+      btn(styleWord(K, "own"), v === "own" || !!(K.one && v === K.one[0]), K.one ? K.one[2] : T("回到每样效果自己设置里的样子"), "own"),
       K.p.options.filter((o) => !K.one || o[0] !== K.one[0]).map(([id, nm, ds]) => btn(nm, v === id, ds, id)));
   }));
 }
@@ -1221,7 +1234,7 @@ function namedSelect(names, cur, what, onchange) {
   const s = selectEl(names.map(([id, nm]) => [id, nm]), cur || "", onchange);
   [...s.options].forEach((o, j) => (o.title = names[j][2]));
   const d = names.find(([id]) => id === (cur || ""));
-  s.title = d ? `${what}：${d[2]}` : what;
+  s.title = d ? T("{what}：{desc}", { what, desc: d[2] }) : what;
   return s;
 }
 // 每段算哪一类（"first" 或 SUGGEST 里的一个）
@@ -1271,18 +1284,18 @@ function arrangeShots() {
 }
 function suggestShots(globals) {
   const cut = autoSplit(), done = arrangeShots();
-  if (!cut && !done) return toast(S.P.sections.length < 2 ? "听不出哪里换段：点「打点分段」自己分，再点这个" : "每段都排过镜头或转场了，没动");
+  if (!cut && !done) return toast(S.P.sections.length < 2 ? T("听不出哪里换段：点「打点分段」自己分，再点这个") : T("每段都排过镜头或转场了，没动"));
   globals(false); renderPane();
-  toast((cut ? `照乐器进出分了 ${cut + 1} 段、同一类的段配同一套颜色；` : "") + `照每段在整首里多响，给 ${done} 段排上了镜头和转场，▶ 能一段段看`, "ok");
+  toast((cut ? T("照乐器进出分了 {n} 段、同一类的段配同一套颜色；", { n: cut + 1 }) : "") + T("照每段在整首里多响，给 {n} 段排上了镜头和转场，▶ 能一段段看", { n: done }), "ok");
 }
 function renderColors(pane) {
   const P = S.P;
   if (!P.palettes || !P.palettes.length) P.palettes = [{ bg: "#08060f", a: "#ff4f9a", b: "#4fd8ff", c: "#ffd166", hi: "#ffffff" }];
   const globals = (live) => { S.scene.applyGlobals(); S.tlBg = null; S.redraw = true; S.secSel = null; if (!live) commit(); else setDirty(true); };
-  pane.append(h("h3", {}, "几套颜色"), h("p", { class: "desc" }, "每段用其中一套。效果里挑的「主色 / 副色 / 点缀 / 高光」就是这里的颜色，换段时会慢慢过渡。"));
+  pane.append(h("h3", {}, T("几套颜色")), h("p", { class: "desc" }, T("每段用其中一套。效果里挑的「主色 / 副色 / 点缀 / 高光」就是这里的颜色，换段时会慢慢过渡。")));
   const tbl = h("div", { class: "tbl" });
   P.palettes.forEach((pal, k) => {
-    tbl.append(h("div", { class: "r pal" }, h("b", { style: "width:52px" }, `第 ${k + 1} 套`),
+    tbl.append(h("div", { class: "r pal" }, h("b", { style: "width:52px" }, T("第 {n} 套", { n: k + 1 })),
       PALETTE_KEYS.map(([key, name]) => {
         const inp = h("input", { type: "color", title: name, value: pal[key] || "#000000" });
         inp.addEventListener("input", () => { pal[key] = inp.value; globals(true); });
@@ -1290,52 +1303,52 @@ function renderColors(pane) {
         return inp;
       }),
       h("span", { class: "sp" }),
-      P.palettes.length > 1 ? h("button", { title: "删掉这套", onclick: () => {
+      P.palettes.length > 1 ? h("button", { title: T("删掉这套"), onclick: () => {
         P.palettes.splice(k, 1);
         for (const s of P.sections || []) if ((s.palette || 0) >= k && s.palette > 0) s.palette--;
         globals(false); renderPane();
       } }, "✕") : null));
   });
-  pane.append(tbl, h("small", {}, "顺序：底色 · 主色 · 副色 · 点缀 · 高光"), h("div", { style: "margin:6px 0 4px" },
-    h("button", { class: "small", onclick: () => { P.palettes.push({ ...P.palettes[P.palettes.length - 1] }); globals(false); renderPane(); } }, "+ 再加一套（先照抄最后一套）")));
+  pane.append(tbl, h("small", {}, T("顺序：底色 · 主色 · 副色 · 点缀 · 高光")), h("div", { style: "margin:6px 0 4px" },
+    h("button", { class: "small", onclick: () => { P.palettes.push({ ...P.palettes[P.palettes.length - 1] }); globals(false); renderPane(); } }, T("+ 再加一套（先照抄最后一套）"))));
 
   P.sections ||= [{ t: 0, palette: 0 }];
   P.sections.sort((a, b) => a.t - b.t);
   const cur = S.scene.sectionAt(audio().currentTime);
-  pane.append(h("div", { class: "sec", style: "margin-top:14px" }, h("b", {}, "分段"), h("span", { class: "sp" }),
-    h("button", { class: "small", title: SUGGEST_TIP, onclick: () => suggestShots(globals) }, "照建议排上"),
-    h("button", { class: "small tap" + (S.tapSec ? " on" : ""), onclick: () => { S.tapSec = !S.tapSec; renderPane(); } }, S.tapSec ? "打点中" : "打点分段")),
+  pane.append(h("div", { class: "sec", style: "margin-top:14px" }, h("b", {}, T("分段")), h("span", { class: "sp" }),
+    h("button", { class: "small", title: SUGGEST_TIP, onclick: () => suggestShots(globals) }, T("照建议排上")),
+    h("button", { class: "small tap" + (S.tapSec ? " on" : ""), onclick: () => { S.tapSec = !S.tapSec; renderPane(); } }, S.tapSec ? T("打点中") : T("打点分段"))),
     h("p", { class: "desc" }, S.tapSec
-      ? "播放，每到新的一段开头按一下 Enter：在那儿分一段，颜色换下一套。按错了点那一行后面的 ✕。再点「打点中」停。"
-      : "每段从第几秒起、用哪套颜色、什么镜头、怎么换进来（转场）、从这段起换不换画风（前后半各用一种，时间条上段名前标「霓」「漫」）、换不换样子（天空、地面、圈这些换一种画法，标「样」）；▶ 从这段开头前一点放，看它怎么换过来。名字只是给自己看的，会显示在下面的时间条上。时间条上的分界线也能直接拖；在段名那条上双击加一条，分界线上右键拿掉。"));
+      ? T("播放，每到新的一段开头按一下 Enter：在那儿分一段，颜色换下一套。按错了点那一行后面的 ✕。再点「打点中」停。")
+      : T("每段从第几秒起、用哪套颜色、什么镜头、怎么换进来（转场）、从这段起换不换画风（前后半各用一种，时间条上段名前标「霓」「漫」）、换不换样子（天空、地面、圈这些换一种画法，标「样」）；▶ 从这段开头前一点放，看它怎么换过来。名字只是给自己看的，会显示在下面的时间条上。时间条上的分界线也能直接拖；在段名那条上双击加一条，分界线上右键拿掉。")));
   const st = h("div", { class: "tbl" }), kinds = secStyleKinds();
   P.sections.forEach((s, k) => {
     const t = h("input", { type: "number", class: "t", step: "0.01", value: (+s.t).toFixed(2) });
     t.addEventListener("change", () => { s.t = Math.max(0, +t.value || 0); globals(false); renderPane(); });
-    const nm = h("input", { type: "text", class: "w", value: s.name || "", placeholder: "名字" });
+    const nm = h("input", { type: "text", class: "w", value: s.name || "", placeholder: T("名字") });
     nm.addEventListener("change", () => { s.name = nm.value || undefined; if (!s.name) delete s.name; globals(false); });
     const pick = (key, v) => { if (v) s[key] = v; else delete s[key]; globals(false); renderPane(); };
     st.append(h("div", { class: "r two" + (k === cur ? " cur" : "") },
       h("div", { class: "ln" },
-        h("button", { title: `从这段开头前 ${SEC_LEAD} 秒放起，看它怎么换进来`, onclick: () => { seek(s.t - SEC_LEAD); audio().play(); } }, "▶"), t, nm,
-        selectEl(P.palettes.map((_, j) => [j, `第 ${j + 1} 套`]), s.palette || 0, (v) => { s.palette = +v; globals(false); }),
-        P.sections.length > 1 ? h("button", { title: "删掉这段（并进上一段）", onclick: () => { P.sections.splice(k, 1); globals(false); renderPane(); } }, "✕") : null),
+        h("button", { title: T("从这段开头前 {s} 秒放起，看它怎么换进来", { s: SEC_LEAD }), onclick: () => { seek(s.t - SEC_LEAD); audio().play(); } }, "▶"), t, nm,
+        selectEl(P.palettes.map((_, j) => [j, T("第 {n} 套", { n: j + 1 })]), s.palette || 0, (v) => { s.palette = +v; globals(false); }),
+        P.sections.length > 1 ? h("button", { title: T("删掉这段（并进上一段）"), onclick: () => { P.sections.splice(k, 1); globals(false); renderPane(); } }, "✕") : null),
       h("div", { class: "ln ln2" },
-        h("span", {}, "镜头"), namedSelect(SHOT_NAMES, s.shot, "这段的镜头", (v) => pick("shot", v)),
-        k > 0 ? [h("span", {}, "转场"), namedSelect(WIPE_NAMES, s.wipe, "怎么换进这段", (v) => pick("wipe", v))]
-          : h("span", { class: "none" }, "第一段不用转场")),
-      h("div", { class: "ln ln2 ln3" }, h("span", {}, "画风"), secLookCtl(s, k, pick)),
-      kinds.length ? h("div", { class: "ln ln2 ln3 ln4" }, h("span", {}, "样子"), secStyleBtn(s, k, kinds)) : null,
+        h("span", {}, T("镜头")), namedSelect(SHOT_NAMES, s.shot, T("这段的镜头"), (v) => pick("shot", v)),
+        k > 0 ? [h("span", {}, T("转场")), namedSelect(WIPE_NAMES, s.wipe, T("怎么换进这段"), (v) => pick("wipe", v))]
+          : h("span", { class: "none" }, T("第一段不用转场"))),
+      h("div", { class: "ln ln2 ln3" }, h("span", {}, T("画风")), secLookCtl(s, k, pick)),
+      kinds.length ? h("div", { class: "ln ln2 ln3 ln4" }, h("span", {}, T("样子")), secStyleBtn(s, k, kinds)) : null,
       kinds.length && S.styOpen === k ? secStylePanel(s, k, kinds, () => { globals(false); renderPane(); }) : null));
   });
   pane.append(st, h("button", { class: "small", onclick: () => {
     const t = r3(audio().currentTime);
-    if (P.sections.some((s) => Math.abs(s.t - t) < 0.05)) return toast("这里已经是一段的开头了");
+    if (P.sections.some((s) => Math.abs(s.t - t) < 0.05)) return toast(T("这里已经是一段的开头了"));
     const prev = P.sections[S.scene.sectionAt(t)];
     P.sections.push({ t, palette: ((prev.palette || 0) + 1) % P.palettes.length, name: "" });
     P.sections.forEach((s) => { if (!s.name) delete s.name; });
     globals(false); renderPane();
-  } }, `+ 在播放头（${fmt(audio().currentTime)}）这里分一段`));
+  } }, T("+ 在播放头（{time}）这里分一段", { time: fmt(audio().currentTime) })));
 }
 
 // ---------------------------------------------------------------- lyrics
@@ -1347,7 +1360,7 @@ function tapSection() {
   P.sections.sort((a, b) => a.t - b.t);
   S.scene.applyGlobals(); S.tlBg = null; S.redraw = true;
   commit(); renderPane();
-  toast(`在 ${fmt(t)} 分了一段`);
+  toast(T("在 {time} 分了一段", { time: fmt(t) }));
 }
 function lyrChanged(live) {
   S.lyrics.sort((a, b) => a.t - b.t);
@@ -1357,29 +1370,29 @@ function lyrChanged(live) {
   if (!live) commit();
 }
 function renderLyrics(pane) {
-  pane.append(h("div", { class: "sec" }, h("b", {}, `歌词 ${S.lyrics.length} 句`), h("span", { class: "sp" }),
-    h("button", { class: "small", title: "读 .lrc、.srt、.vtt、.ass（带时间，同一时间的两行当原文和译文）、.txt（一行一句，时间之后打点）", onclick: importLyrics }, "从文件读…"),
-    h("button", { class: "small", title: "粘贴一段歌词，一行一句", onclick: pasteLyrics }, "粘贴…"),
-    h("button", { class: "small tap" + (S.tap ? " on" : ""), onclick: () => { S.tap = !S.tap; if (S.tap && S.lyrSel < 0) S.lyrSel = 0; renderPane(); } }, S.tap ? "打点中" : "打点")));
+  pane.append(h("div", { class: "sec" }, h("b", {}, T("歌词 {n} 句", { n: S.lyrics.length })), h("span", { class: "sp" }),
+    h("button", { class: "small", title: T("读 .lrc、.srt、.vtt、.ass（带时间，同一时间的两行当原文和译文）、.txt（一行一句，时间之后打点）"), onclick: importLyrics }, T("从文件读…")),
+    h("button", { class: "small", title: T("粘贴一段歌词，一行一句"), onclick: pasteLyrics }, T("粘贴…")),
+    h("button", { class: "small tap" + (S.tap ? " on" : ""), onclick: () => { S.tap = !S.tap; if (S.tap && S.lyrSel < 0) S.lyrSel = 0; renderPane(); } }, S.tap ? T("打点中") : T("打点"))));
   pane.append(h("p", { class: "desc" }, S.tap
-    ? "播放，每句开唱时按一下 Enter：选中这句的开始时间就定在那一刻，自动跳到下一句。再点「打点中」停。"
-    : "改时间、原文、译文；▶ 从这句前面一点开始放。要一句句重新对时间，点「打点」。"));
+    ? T("播放，每句开唱时按一下 Enter：选中这句的开始时间就定在那一刻，自动跳到下一句。再点「打点中」停。")
+    : T("改时间、原文、译文；▶ 从这句前面一点开始放。要一句句重新对时间，点「打点」。")));
   const tbl = h("div", { class: "tbl", id: "lyrtbl" });
   S.lyrics.forEach((L, k) => {
     const t = h("input", { type: "number", class: "t", step: "0.01", value: (+L.t).toFixed(2) });
     t.addEventListener("change", () => { L.t = Math.max(0, +t.value || 0); lyrChanged(); renderPane(); });
-    const tx = h("input", { type: "text", class: "w", value: L.text || "", placeholder: "原文" });
+    const tx = h("input", { type: "text", class: "w", value: L.text || "", placeholder: T("原文") });
     tx.addEventListener("change", () => { L.text = tx.value; lyrChanged(); });
-    const sb = h("input", { type: "text", class: "w", value: L.sub || "", placeholder: "译文（可空）" });
+    const sb = h("input", { type: "text", class: "w", value: L.sub || "", placeholder: T("译文（可空）") });
     sb.addEventListener("change", () => { if (sb.value) L.sub = sb.value; else delete L.sub; lyrChanged(); });
     tbl.append(h("div", { class: "r" + (k === S.lyrSel ? " sel" : ""), "data-k": String(k), onclick: () => { S.lyrSel = k; for (const r of tbl.children) r.classList.toggle("sel", r === tbl.children[k]); } },
-      h("button", { title: "从这句前面一点开始放", onclick: () => { seek(L.t - 1); audio().play(); } }, "▶"), t,
+      h("button", { title: T("从这句前面一点开始放"), onclick: () => { seek(L.t - 1); audio().play(); } }, "▶"), t,
       h("div", { style: "flex:1;display:flex;flex-direction:column;gap:2px;min-width:0" }, tx, sb),
-      h("button", { title: "删掉这句", onclick: (e) => { e.stopPropagation(); S.lyrics.splice(k, 1); lyrChanged(); renderPane(); } }, "✕")));
+      h("button", { title: T("删掉这句"), onclick: (e) => { e.stopPropagation(); S.lyrics.splice(k, 1); lyrChanged(); renderPane(); } }, "✕")));
   });
   pane.append(tbl, h("button", { class: "small", onclick: () => {
-    S.lyrics.push({ t: r3(audio().currentTime), text: "新的一句" }); lyrChanged(); renderPane();
-  } }, `+ 在播放头（${fmt(audio().currentTime)}）加一句`));
+    S.lyrics.push({ t: r3(audio().currentTime), text: T("新的一句") }); lyrChanged(); renderPane();
+  } }, T("+ 在播放头（{time}）加一句", { time: fmt(audio().currentTime) })));
 }
 let lastLyr = -2;
 function markLyric(t) {
@@ -1392,7 +1405,7 @@ function markLyric(t) {
 }
 function tapLyric() {
   const k = S.lyrSel;
-  if (k < 0 || k >= S.lyrics.length) return toast("没有选中的句子了");
+  if (k < 0 || k >= S.lyrics.length) return toast(T("没有选中的句子了"));
   const L = S.lyrics[k];
   L.t = r3(audio().currentTime);
   const keep = L;
@@ -1408,18 +1421,18 @@ async function importLyrics() {
   takeLyrics(j.lines, base(r.path));
 }
 function pasteLyrics() {
-  const ta = h("textarea", { rows: 14, style: "width:100%", placeholder: "一行一句" });
-  openModal(h("h2", {}, "粘贴歌词"), h("p", { class: "desc" }, "一行一句。用了以后会开「打点」：播放，每句开唱时按 Enter。"), ta,
-    h("div", { class: "btns" }, h("button", { onclick: closeModal }, "算了"), h("button", { class: "hot", onclick: async () => {
+  const ta = h("textarea", { rows: 14, style: "width:100%", placeholder: T("一行一句") });
+  openModal(h("h2", {}, T("粘贴歌词")), h("p", { class: "desc" }, T("一行一句。用了以后会开「打点」：播放，每句开唱时按 Enter。")), ta,
+    h("div", { class: "btns" }, h("button", { onclick: closeModal }, T("算了")), h("button", { class: "hot", onclick: async () => {
       const j = await api("/api/lyrics/parse", { text: ta.value });
-      if (!j.lines.length) return toast("没读到歌词", "err");
-      closeModal(); takeLyrics(j.lines, "粘贴的");
-    } }, "用这些")));
+      if (!j.lines.length) return toast(T("没读到歌词"), "err");
+      closeModal(); takeLyrics(j.lines, T("粘贴的"));
+    } }, T("用这些"))));
   ta.focus();
 }
 function takeLyrics(lines, from) {
-  if (!lines.length) return toast("没读到歌词", "err");
-  if (S.lyrics.length && !confirm(`用${from}这 ${lines.length} 句换掉现在的 ${S.lyrics.length} 句？（可以撤销）`)) return;
+  if (!lines.length) return toast(T("没读到歌词"), "err");
+  if (S.lyrics.length && !confirm(T("用{from}这 {n} 句换掉现在的 {m} 句？（可以撤销）", { from, n: lines.length, m: S.lyrics.length }))) return;
   let last = 0, first = -1;
   S.lyrics = lines.map((L, i) => {
     if (typeof L.t === "number") { last = L.t; return L; }
@@ -1432,8 +1445,8 @@ function takeLyrics(lines, from) {
     addElement("lyrics", null, { cfg: guideCfg(it, guideSel(GUIDE.indexOf(st) + ".0", it)), stay: true });
   }
   lyrChanged();
-  if (first >= 0) { S.tap = true; S.lyrSel = first; toast("还没有时间的句子，播放着按 Enter 一句句打点"); }
-  else toast(`读进来 ${lines.length} 句`, "ok");
+  if (first >= 0) { S.tap = true; S.lyrSel = first; toast(T("还没有时间的句子，播放着按 Enter 一句句打点")); }
+  else toast(T("读进来 {n} 句", { n: lines.length }), "ok");
   showTab("lyr");
 }
 
@@ -1442,28 +1455,28 @@ function renderAll(pane) {
   const P = S.P;
   const g = (live) => { S.scene.applyGlobals(); S.scene.rebuildCamera(); S.redraw = true; if (!live) { commit(); renderTracks(); } else setDirty(true); };
   const cur = P.look || "neon";
-  pane.append(h("h3", { style: "margin-top:0" }, "画风"),
+  pane.append(h("h3", { style: "margin-top:0" }, T("画风")),
     h("div", { class: "styles looks" }, LOOKS.map(([id, nm, ds]) => h("button", { class: cur === id ? "on" : "", title: ds, onclick: () => setLook(id) }, nm, h("small", {}, ds)))),
-    h("p", { class: "desc" }, "这是整张画的：管发光、颗粒这些后期，也是每样效果的默认。每样效果在「效果」页它自己的设置里，还能单独挑霓虹灯或漫画块，混着搭。"));
+    h("p", { class: "desc" }, T("这是整张画的：管发光、颗粒这些后期，也是每样效果的默认。每样效果在「效果」页它自己的设置里，还能单独挑霓虹灯或漫画块，混着搭。")));
   const title = h("input", { type: "text", value: P.title || "" });
   title.addEventListener("change", () => { P.title = title.value; $("#ptitle").textContent = P.title; commit(); });
-  pane.append(h("div", { class: "pr" }, h("label", {}, "歌名（出视频时当文件名）"), title));
+  pane.append(h("div", { class: "pr" }, h("label", {}, T("歌名（出视频时当文件名）")), title));
   P.post ||= {};
-  pane.append(h("h3", {}, "画面"));
+  pane.append(h("h3", {}, T("画面")));
   for (const p of POST.params.filter((q) => !q.adv)) pane.append(control(p, P.post, g));
   const postAdv = POST.params.filter((q) => q.adv);
-  const postOpt = (p) => (p.key === "tail" ? { def: S.scene.tailDef(), tag: "跟画风" } : undefined);   // 没写时跟画风走
-  if (postAdv.length) pane.append(h("details", {}, h("summary", {}, "细调"), postAdv.map((p) => control(p, P.post, g, postOpt(p)))));
-  pane.append(h("h3", {}, "整屏明暗"), h("p", { class: "desc" }, "整个画面跟着一条轨一亮一暗，鼓点会更有劲。"));
+  const postOpt = (p) => (p.key === "tail" ? { def: S.scene.tailDef(), tag: T("跟画风"), what: T("画风") } : undefined);   // 没写时跟画风走
+  if (postAdv.length) pane.append(h("details", {}, h("summary", {}, T("细调")), postAdv.map((p) => control(p, P.post, g, postOpt(p)))));
+  pane.append(h("h3", {}, T("整屏明暗")), h("p", { class: "desc" }, T("整个画面跟着一条轨一亮一暗，鼓点会更有劲。")));
   P.pump ||= {};
-  const pumpOpt = (p) => (p.key === "amount" ? { def: S.scene.pumpDef(), tag: "跟画风" } : undefined);   // 没写时跟画风走
+  const pumpOpt = (p) => (p.key === "amount" ? { def: S.scene.pumpDef(), tag: T("跟画风"), what: T("画风") } : undefined);   // 没写时跟画风走
   for (const p of PUMP.params.filter((q) => !q.adv)) pane.append(control(p, P.pump, g, pumpOpt(p)));
-  pane.append(h("h3", {}, "镜头"), h("p", { class: "desc" }, "整个画面跟着推近、慢慢漂。重击的抖在「重击」效果里调。"));
+  pane.append(h("h3", {}, T("镜头")), h("p", { class: "desc" }, T("整个画面跟着推近、慢慢漂。重击的抖在「重击」效果里调。")));
   P.camera ||= {};
   for (const p of CAMERA.params) pane.append(control(p, P.camera, g));
-  pane.append(h("h3", {}, "输出"), h("p", { class: "desc" }, `${S.scene.W}×${S.scene.H}，`),
-    h("div", { class: "pr" }, h("label", {}, "每秒几帧"), selectEl([[24, "24"], [30, "30"], [60, "60（出得慢一倍）"]], P.fps || 30, (v) => { P.fps = +v; S.scene.fps = +v; commit(); })),
-    h("p", { class: "desc" }, "项目文件：" + S.projPath));
+  pane.append(h("h3", {}, T("输出")), h("p", { class: "desc" }, T("{w}×{h}，", { w: S.scene.W, h: S.scene.H })),
+    h("div", { class: "pr" }, h("label", {}, T("每秒几帧")), selectEl([[24, "24"], [30, "30"], [60, T("60（出得慢一倍）")]], P.fps || 30, (v) => { P.fps = +v; S.scene.fps = +v; commit(); })),
+    h("p", { class: "desc" }, T("项目文件：{path}", { path: S.projPath })));
 }
 
 // 换画风：写 P.look（霓虹灯是不写），这套的后期只改它列的那几项；没单独调过打击感的效果跟着重画
@@ -1475,7 +1488,7 @@ function setLook(id) {
   if (P.pump && P.pump.track) P.pump.amount = L[3].pump;   // 设了整屏明暗的才改它多大，别的不动
   S.scene.applyGlobals(); S.scene.rebuildAll(); S.redraw = true;
   commit(); renderTracks(); renderPane(); placeOverlay();
-  toast(`换成「${L[1]}」：没单独挑过画风的效果都跟着换`, "ok");
+  toast(T("换成「{name}」：没单独挑过画风的效果都跟着换", { name: L[1] }), "ok");
 }
 
 // ---------------------------------------------------------------- boxes on the picture
@@ -1545,12 +1558,12 @@ function selBox() {
 // 视频块：填了「开头放大到第几秒」的，放大那段摆在 focusX/Y/W/H，最后 0.6 秒滑回 x/y/w/h，出现、消失时还整块缩放。
 // 选中框照这一帧画出来的那块放（跟 Panel.place 同一份算法）。放大那段拖改放大时的四项，平时改平时的四项；
 // 滑回去那 0.6 秒两套都不是，框锁住不让拖。这一刻没画出来（还没出现、已经消失）的，框放在平时的位置。
-const PANEL_LOCK_TIP = "这 0.6 秒视频块正从放大缩回平时的位置，这时的位置是算出来的，拖不了。放大时的位置到前面放大那段里拖，平时的位置到缩回去以后拖。";
+const PANEL_LOCK_TIP = T("这 0.6 秒视频块正从放大缩回平时的位置，这时的位置是算出来的，拖不了。放大时的位置到前面放大那段里拖，平时的位置到缩回去以后拖。");
 function panelBox(inst) {
   const t = S.scene.t ?? audio().currentTime, p = inst.place(t, W(), H()), c = inst.c;
   const drawn = inst.visible(t) && p.a > 0.002, sc = drawn ? p.sc : 1, mode = drawn ? p.mode : "own";
   const zooms = c.focusTo > 0;
-  const tag = mode === "slide" ? "正在缩回去，拖不了" : mode === "focus" ? "放大时的位置" : zooms ? "平时的位置" : "";
+  const tag = mode === "slide" ? T("正在缩回去，拖不了") : mode === "focus" ? T("放大时的位置") : zooms ? T("平时的位置") : "";
   if (mode === "slide") return { mode, tag, keys: [], B: { get: () => ({ x: p.cx - p.w / 2, y: p.cy - p.h / 2, w: p.w, h: p.h }), set: null } };
   const keys = mode === "focus" ? ["focusX", "focusY", "focusW", "focusH"] : ["x", "y", "w", "h"], [kx, ky, kw, kh] = keys;
   return { mode, tag, keys, B: {
@@ -1613,11 +1626,11 @@ function wireOverlay() {
 async function save(analyzeToo = false) {
   const lyr = lyrJSON() !== S.savedLyrics ? S.lyrics.map(({ t, text, sub }) => ({ t, text, sub })) : null;
   const r = await api("/api/save", { project: S.P, lyrics: lyr });
-  if (!r.ok) { toast("没存上：" + (r.error || ""), "err"); return false; }
+  if (!r.ok) { toast(T("没存上：{e}", { e: r.error || "" }), "err"); return false; }
   if (r.project && r.project.lyrics !== S.P.lyrics) S.P.lyrics = r.project.lyrics;
   S.savedLyrics = lyrJSON();
   setDirty(false);
-  toast("存好了", "ok");
+  toast(T("存好了"), "ok");
   saveThumb();
   if (r.needAnalyze || analyzeToo) {
     if (r.needAnalyze) await runAnalyze();
@@ -1642,14 +1655,15 @@ function ago(sec) {
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const n = Math.round((day(now) - day(d)) / 86400000);
   const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  if (n <= 0) return "今天 " + hm;
-  if (n === 1) return "昨天 " + hm;
-  if (n < 30) return `${n} 天前`;
-  return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+  if (n <= 0) return T("今天 {hm}", { hm });
+  if (n === 1) return T("昨天 {hm}", { hm });
+  if (n < 30) return T("{n} 天前", { n });
+  const v = { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), mon: d.toLocaleString("en", { month: "short" }) };   // mon 给英文用
+  return d.getFullYear() === now.getFullYear() ? T("{m}月{d}日", v) : T("{y}年{m}月{d}日", v);
 }
 async function runAnalyze() {
   await api("/api/analyze", {});
-  const t = await waitTask("分析分轨");
+  const t = await waitTask(T("分析分轨"));
   if (t.error) return;
   const feats = await (await fetch("/api/features")).json(), before = S.featJSON;
   S.featJSON = feats;
@@ -1657,7 +1671,7 @@ async function runAnalyze() {
   S.sparks.clear();
   closeModal();
   refreshAll();
-  toast("分析好了", "ok");
+  toast(T("分析好了"), "ok");
   alignNews(feats, before);
 }
 async function waitTask(title) {
@@ -1669,13 +1683,13 @@ async function waitTask(title) {
     lines.scrollTop = lines.scrollHeight;
     if (t.progress) bar.style.width = (100 * t.progress) + "%";
     if (!t.running) {
-      if (t.error) $("#mcard").append(h("div", { class: "btns" }, h("button", { onclick: closeModal }, "关上")));
+      if (t.error) $("#mcard").append(h("div", { class: "btns" }, h("button", { onclick: closeModal }, T("关上"))));
       return t;
     }
     await sleep(400);
   }
 }
-function openModal(...kids) { $("#mcard").replaceChildren(...kids); $("#modal").hidden = false; }
+function openModal(...kids) { $("#mcard").replaceChildren(...kids.filter((k) => k != null && k !== false)); $("#modal").hidden = false; }   // 跟 h() 一样跳过 null（replaceChildren 会把它写成字）
 function closeModal() { $("#modal").hidden = true; }
 
 function exportDialog() {
@@ -1683,39 +1697,40 @@ function exportDialog() {
   const segFrom = secs[si].t, segTo = si + 1 < secs.length ? secs[si + 1].t : sc.duration;
   const dir = S.projPath.replace(/[\\/][^\\/]*$/, "");
   const d = new Date(), stamp = `${d.getMonth() + 1}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
-  const name = (S.P.title || "视频").replace(/[\\/:*?"<>|]/g, "_");
-  const out = h("input", { type: "text", style: "width:100%", value: `${dir}\\出\\${name}_${stamp}.mp4` });
+  const outDir = dir + "\\" + T("出");   // 默认存到项目夹里的「出」（英文界面是 Exports）
+  const name = (S.P.title || T("视频")).replace(/[\\/:*?"<>|]/g, "_");
+  const out = h("input", { type: "text", style: "width:100%", value: `${outDir}\\${name}_${stamp}.mp4` });
   let range = "all";
   const from = h("input", { type: "number", step: "0.1", value: segFrom.toFixed(1) }), to = h("input", { type: "number", step: "0.1", value: segTo.toFixed(1) });
   const radio = (v, label) => h("label", {}, h("input", { type: "radio", name: "rg", checked: v === "all", onchange: () => (range = v) }), " " + label);
   const small = h("input", { type: "checkbox", checked: true });
   const est = Math.round(sc.duration * 1.05);
-  openModal(h("h2", {}, "出视频"),
-    h("div", { class: "opt" }, h("b", {}, "出哪一截 "), radio("all", `整首（${fmt(sc.duration)}）`), radio("seg", `播放头这一段${secs[si].name ? "「" + secs[si].name + "」" : ""}`), radio("pick", "自己填")),
-    h("div", { class: "opt" }, "自己填：从 ", from, " 秒 到 ", to, " 秒"),
-    h("div", { class: "opt" }, h("b", {}, "存到"), h("div", { class: "file" }, out, h("button", { class: "small", onclick: async () => {
-      const r = await api("/api/pick", { kind: "save", start: dir + "\\出", name: base(out.value) });
+  openModal(h("h2", {}, T("出视频")),
+    h("div", { class: "opt" }, h("b", {}, T("出哪一截 ")), radio("all", T("整首（{len}）", { len: fmt(sc.duration) })), radio("seg", secs[si].name ? T("播放头这一段「{name}」", { name: secs[si].name }) : T("播放头这一段")), radio("pick", T("自己填"))),
+    h("div", { class: "opt" }, tNodes("自己填：从 {from} 秒 到 {to} 秒", { from, to })),
+    h("div", { class: "opt" }, h("b", {}, T("存到")), h("div", { class: "file" }, out, h("button", { class: "small", onclick: async () => {
+      const r = await api("/api/pick", { kind: "save", start: outDir, name: base(out.value) });
       if (r.path) out.value = r.path;
-    } }, "换…"))),
-    h("div", { class: "opt" }, h("label", {}, small, " 另出一份 720p（手机看，小很多）")),
-    h("p", { class: "desc" }, `${sc.W}×${sc.H}、每秒 ${S.P.fps || 30} 帧。整首大约 ${Math.ceil(est / 60)} 分钟出完，出的时候可以接着在这里看、改（改的不影响这次出的）。出之前会先存一下。`),
-    h("div", { class: "btns" }, h("button", { onclick: closeModal }, "算了"), h("button", { class: "hot", onclick: async () => {
+    } }, T("换…")))),
+    h("div", { class: "opt" }, h("label", {}, small, T(" 另出一份 720p（手机看，小很多）"))),
+    h("p", { class: "desc" }, T("{w}×{h}、每秒 {fps} 帧。整首大约 {min} 分钟出完，出的时候可以接着在这里看、改（改的不影响这次出的）。出之前会先存一下。", { w: sc.W, h: sc.H, fps: S.P.fps || 30, min: Math.ceil(est / 60) })),
+    h("div", { class: "btns" }, h("button", { onclick: closeModal }, T("算了")), h("button", { class: "hot", onclick: async () => {
       const a = { out: out.value, small: small.checked };
       if (range === "seg") { a.from = segFrom; a.to = segTo; }
       if (range === "pick") { a.from = +from.value; a.to = +to.value; }
       if (S.dirty && !(await save())) return;
       const r = await api("/api/export/start", a);
-      if (!r.ok) return toast(r.error || "出不了", "err");
+      if (!r.ok) return toast(r.error || T("出不了"), "err");
       watchExport();
-    } }, "开始出")));
+    } }, T("开始出"))));
 }
 let watching = false;
 async function watchExport() {
   if (watching) return;
   watching = true;
   const pill = $("#pill"), bar = h("i"), info = h("div", { class: "desc" }), lines = h("div", { class: "lines", style: "max-height:90px" });
-  const card = () => openModal(h("h2", {}, "正在出视频"), h("div", { class: "bar" }, bar), info, lines,
-    h("div", { class: "btns" }, h("button", { onclick: async () => { if (confirm("停掉这次？出了一半的不要了。")) await api("/api/export/stop", {}); } }, "停"), h("button", { onclick: closeModal }, "先关上（在后台接着出）")));
+  const card = () => openModal(h("h2", {}, T("正在出视频")), h("div", { class: "bar" }, bar), info, lines,
+    h("div", { class: "btns" }, h("button", { onclick: async () => { if (confirm(T("停掉这次？出了一半的不要了。"))) await api("/api/export/stop", {}); } }, T("停")), h("button", { onclick: closeModal }, T("先关上（在后台接着出）"))));
   card();
   pill.onclick = card;
   pill.hidden = false;
@@ -1725,17 +1740,17 @@ async function watchExport() {
     const p = t.progress || 0, el = (Date.now() / 1000 - (t.started || Date.now() / 1000));
     const eta = p > 0.02 ? Math.max(0, el / p - el) : null;
     bar.style.width = (100 * p) + "%";
-    pill.textContent = `出视频 ${Math.floor(100 * p)}%`;
-    info.textContent = `${t.frames ? `第 ${t.frames[0]} / ${t.frames[1]} 帧 · ` : ""}出了 ${fmt(el)}${eta != null ? ` · 还要大约 ${fmt(eta)}` : ""}`;
+    pill.textContent = T("出视频 {p}%", { p: Math.floor(100 * p) });
+    info.textContent = (t.frames ? T("第 {a} / {b} 帧 · ", { a: t.frames[0], b: t.frames[1] }) : "") + T("出了 {time}", { time: fmt(el) }) + (eta != null ? T(" · 还要大约 {time}", { time: fmt(eta) }) : "");
     lines.textContent = (t.lines || []).slice(-6).join("\n");
     if (!t.running) break;
     await sleep(700);
   }
   watching = false;
   pill.hidden = true;
-  if (t.error) { openModal(h("h2", {}, "没出完"), h("p", {}, t.error), h("div", { class: "lines" }, (t.lines || []).join("\n")), h("div", { class: "btns" }, h("button", { onclick: closeModal }, "关上"))); return; }
-  openModal(h("h2", {}, "出好了"), h("p", {}, t.out), t.small ? h("p", { class: "desc" }, "手机看的：" + t.small) : null, h("p", { class: "desc" }, `用了 ${fmt(t.seconds || 0)}`),
-    h("div", { class: "btns" }, h("button", { onclick: () => api("/api/reveal", { path: t.out }) }, "打开所在文件夹"), h("button", { class: "hot", onclick: () => api("/api/openfile", { path: t.out }) }, "播放"), h("button", { onclick: closeModal }, "关上")));
+  if (t.error) { openModal(h("h2", {}, T("没出完")), h("p", {}, t.error), h("div", { class: "lines" }, (t.lines || []).join("\n")), h("div", { class: "btns" }, h("button", { onclick: closeModal }, T("关上")))); return; }
+  openModal(h("h2", {}, T("出好了")), h("p", {}, t.out), t.small ? h("p", { class: "desc" }, T("手机看的：{path}", { path: t.small })) : null, h("p", { class: "desc" }, T("用了 {time}", { time: fmt(t.seconds || 0) })),
+    h("div", { class: "btns" }, h("button", { onclick: () => api("/api/reveal", { path: t.out }) }, T("打开所在文件夹")), h("button", { class: "hot", onclick: () => api("/api/openfile", { path: t.out }) }, T("播放")), h("button", { onclick: closeModal }, T("关上"))));
 }
 
 // ---------------------------------------------------------------- home: open / new
@@ -1743,30 +1758,30 @@ async function showHome(back) {
   const home = $("#home"); home.hidden = false;
   const rec = await api("/api/recent");
   const open = async (path) => {
-    if (S.dirty && !confirm("现在的改动还没存，直接打开别的？")) return;
+    if (S.dirty && !confirm(T("现在的改动还没存，直接打开别的？"))) return;
     await api("/api/open", { path }); location.href = "/";
   };
   const C = trackColors();
   let k = 0;
   const rise = () => ({ class: "rise", style: `animation-delay:${(k++) * 45}ms` });
   home.replaceChildren(h("div", { class: "hcard" },
-    h("div", { class: "htop rise" }, h("img", { src: "/web/图标.png", alt: "" }), h("h1", {}, "声声入画"), h("span", { class: "sp" }),
-      themeButton(h("button", { class: "ghost" }))),
-    h("p", { class: "desc rise" }, "把一首歌的分轨做成一整张会动的画：每条轨管画面里的一样东西，加上歌词、自己的图和片子，出 1080p 视频。画面全是照着声音画的。"),
-    back ? h("button", { ...rise(), onclick: () => { home.hidden = true; history.replaceState(null, "", "/"); if (!S.scene) location.href = "/"; } }, "← 回到正在编的") : null,
+    h("div", { class: "htop rise" }, h("img", { src: "/web/图标.png", alt: "" }), h("h1", {}, T("声声入画")), h("span", { class: "sp" }),
+      themeButton(h("button", { class: "ghost" })), langButton(langBefore)),
+    h("p", { class: "desc rise" }, T("把一首歌的分轨做成一整张会动的画：每条轨管画面里的一样东西，加上歌词、自己的图和片子，出 1080p 视频。画面全是照着声音画的。")),
+    back ? h("button", { ...rise(), onclick: () => { home.hidden = true; history.replaceState(null, "", "/"); if (!S.scene) location.href = "/"; } }, T("← 回到正在编的")) : null,
     h("button", { class: "hot huge rise", style: "margin-top:22px", onclick: () => {
-      if (S.dirty && !confirm("现在的改动还没存，直接新建？")) return;
+      if (S.dirty && !confirm(T("现在的改动还没存，直接新建？"))) return;
       runWizard(null);
-    } }, "＋ 新建一首"),
-    h("p", { class: "hint rise" }, "一步步来：放整首 → 放分轨 → 放歌词 → 跟着一样样加效果 → 出视频。"),
+    } }, T("＋ 新建一首")),
+    h("p", { class: "hint rise" }, T("一步步来：放整首 → 放分轨 → 放歌词 → 跟着一样样加效果 → 出视频。")),
     h("button", { class: "rise", style: "margin-top:14px", onclick: async () => {
-      if (S.dirty && !confirm("现在的改动还没存，直接打开示例？")) return;
+      if (S.dirty && !confirm(T("现在的改动还没存，直接打开示例？"))) return;
       await api("/api/demo", {});
-      const t = await waitTask("准备示例：《铃儿响叮当》");
+      const t = await waitTask(T("准备示例：《铃儿响叮当》"));
       if (!t.error) location.href = "/";
-    } }, "先看个示例：《铃儿响叮当》"),
-    h("p", { class: "hint rise" }, "手边没有分轨也能先玩：一首程序自己合成的小曲（八条分轨、谱、歌词），画面已经搭好，能放、能改、能出视频。头一回点要现做，等几秒。"),
-    h("h2", { class: "rise" }, "最近的项目"),
+    } }, T("先看个示例：《铃儿响叮当》")),
+    h("p", { class: "hint rise" }, T("手边没有分轨也能先玩：一首程序自己合成的小曲（八条分轨、谱、歌词），画面已经搭好，能放、能改、能出视频。头一回点要现做，等几秒。")),
+    h("h2", { class: "rise" }, T("最近的项目")),
     rec.length
       ? h("div", { class: "recs" }, rec.map((r, i) => h("div", { ...rise(), class: "rec rise" + (r.ok ? "" : " gone"), title: r.path, role: "button", tabindex: r.ok ? 0 : -1,
         onclick: r.ok ? () => open(r.path) : null, onkeydown: (e) => { if (r.ok && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(r.path); } } },
@@ -1774,10 +1789,10 @@ async function showHome(back) {
           : h("span", { class: "ini", style: `--ic:${C[(i * 3) % (C.length || 1)] || "var(--hot)"}` }, [...String(r.title || "?").trim()][0] || "?"),
         h("span", { class: "rt" }, h("b", {}, r.title),
           h("small", { class: "meta" }, h("span", { class: "fn" }, r.file), r.ok ? ` · ${ago(r.mtime)}` : null),
-          r.ok ? null : h("span", { class: "lost" }, h("small", {}, "找不到了"),
-            h("button", { class: "small", onclick: async (e) => { e.stopPropagation(); await api("/api/recent/remove", { path: r.path }); showHome(back); } }, "从列表里拿掉"))))))
-      : h("p", { class: "hint" }, "还没有。"),
-    h("button", { class: "more rise", onclick: async () => { const r = await api("/api/pick", { kind: "project" }); if (r.path) open(r.path); } }, "打开别的项目文件…")));
+          r.ok ? null : h("span", { class: "lost" }, h("small", {}, T("找不到了")),
+            h("button", { class: "small", onclick: async (e) => { e.stopPropagation(); await api("/api/recent/remove", { path: r.path }); showHome(back); } }, T("从列表里拿掉")))))))
+      : h("p", { class: "hint" }, T("还没有。")),
+    h("button", { class: "more rise", onclick: async () => { const r = await api("/api/pick", { kind: "project" }); if (r.path) open(r.path); } }, T("打开别的项目文件…"))));
 }
 
 // ---------------------------------------------------------------- menu, keys, wiring
@@ -1789,6 +1804,8 @@ function showMenu(x, y, items) {
   m.style.left = Math.min(x, innerWidth - r.width - 8) + "px";
   m.style.top = Math.min(y, innerHeight - r.height - 8) + "px";
 }
+// 换语言要重载页面：有没存的改动先问，点「确定」先存再换
+const langBefore = async () => !S.dirty || (confirm(T("换语言要重新载入页面。现在的改动先存上再换？")) && await save());
 function wireStatic() {
   document.addEventListener("pointerdown", (e) => { const m = $("#menu"); if (!m.hidden && !m.contains(e.target)) m.hidden = true; }, true);
   // a clicked button keeps focus and would swallow the space bar (play / pause)
@@ -1802,6 +1819,7 @@ function wireStatic() {
   $("#bHome").onclick = () => { history.replaceState(null, "", "/?home"); showHome(true); };
   $("#bAddTrack").onclick = addTrack;
   themeButton($("#bTheme"));
+  $("#bTheme").after(langButton(langBefore));
   window.addEventListener("themechange", () => {   // 换了颜色：分轨的颜色、波形、时间条都照新的一套重画
     S.css = null; S.sparks.clear(); S.tlBg = null; S.redraw = true;
     if (S.scene) { renderTracks(); if (S.tab === "fx") renderPane(); }
@@ -1834,4 +1852,4 @@ function wireStatic() {
   });
 }
 
-boot().catch((e) => { report("editor startup failed: " + (e.stack || e)); toast("打不开：" + e.message, "err"); });
+boot().catch((e) => { report("editor startup failed: " + (e.stack || e)); toast(T("打不开：{e}", { e: e.message }), "err"); });

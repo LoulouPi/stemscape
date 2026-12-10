@@ -31,6 +31,7 @@ import sys
 
 import numpy as np
 
+import i18n
 import midi
 
 SR = 24000
@@ -353,9 +354,10 @@ def auto_align(proj, base, feats, say=print):
         feats["scoreAlign"].append({"file": file, "tracks": [tr["name"] for tr in members], **r})
         shown = os.path.basename(file)
         if r["shift"]:
-            say(f"谱「{shown}」跟声音差了 {abs(r['shift']):.2f} 秒，整体往{'后' if r['shift'] > 0 else '前'}挪齐了")
+            say(i18n.t("谱「{name}」跟声音差了 {s} 秒，整体往后挪齐了" if r["shift"] > 0 else "谱「{name}」跟声音差了 {s} 秒，整体往前挪齐了",
+                       name=shown, s=f"{abs(r['shift']):.2f}"))
         elif not r["ok"]:
-            say(f"谱「{shown}」跟声音对不太上（速度或者开头不一样？），没挪")
+            say(i18n.t("谱「{name}」跟声音对不太上（速度或者开头不一样？），没挪", name=shown))
 
 
 def resolve(p, base):
@@ -405,7 +407,7 @@ def analyze(proj_path, say=print):
         },
         "tracks": {},
     }
-    say(f"整首 {duration:.1f} 秒")
+    say(i18n.t("整首 {s} 秒", s=f"{duration:.1f}"))
 
     same = lambda p: os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(mix_path))
     for tr in proj["tracks"]:
@@ -424,9 +426,9 @@ def analyze(proj_path, say=print):
                 entry = {k: v for k, v in prev.items() if k not in ("notes", "noteSpec", "noteSig", "notesEst", "estV", "shiftAuto")}
                 entry.update(noteSpec=note_spec, noteSig=note_sig, notes=load_notes(note_spec, base))
                 feats["tracks"][name] = entry
-                say(f"  {name}：声音没变，重读谱，{len(entry['notes'])} 个音")
+                say(i18n.t("  {name}：声音没变，重读谱，{n} 个音", name=name, n=len(entry["notes"])))
                 continue
-        say(f"分析 {name}……")
+        say(i18n.t("分析 {name}……", name=name))
         x = mix if same(path) else fit(decode(path), n)      # 频段轨多半都指整首：别再解一遍
         if band:
             x = band_pass(x, *band)
@@ -437,24 +439,24 @@ def analyze(proj_path, say=print):
                  "noteSpec": note_spec, "noteSig": note_sig}
         if note_spec:
             entry["notes"] = load_notes(note_spec, base)
-            extra = f"、谱上 {len(entry['notes'])} 个音"
+            extra = i18n.t("、谱上 {n} 个音", n=len(entry["notes"]))
         elif band:                                      # 整首里的一段：几样乐器混着，不估音高
-            extra = f"（整首的 {band[0]}–{band[1]} Hz）"
+            extra = i18n.t("（整首的 {lo}–{hi} Hz）", lo=band[0], hi=band[1])
         else:                                           # 没接谱：估每下的音高
             est, pitched = estimate_notes(x, onsets, tdb, tpeak)
             entry["estV"] = EST_V
             if est:
                 entry.update(notes=est, notesEst=True)
-                extra = f"、估出 {pitched} 下的音高"
+                extra = i18n.t("、估出 {n} 下的音高", n=pitched)
             else:
-                extra = "、听不出音高（鼓、噪声这类），照旧只用起音" if onsets else ""
+                extra = i18n.t("、听不出音高（鼓、噪声这类），照旧只用起音") if onsets else ""
         feats["tracks"][name] = entry
-        say(f"  {name}：{len(onsets)} 下起音{extra}")
+        say(i18n.t("  {name}：{n} 下起音", name=name, n=len(onsets)) + extra)
 
     auto_align(proj, base, feats, say)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(feats, f, ensure_ascii=False, separators=(",", ":"))
-    say("分析完了")
+    say(i18n.t("分析完了"))
     return out_path
 
 

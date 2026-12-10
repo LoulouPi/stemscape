@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tiny WebGL2 renderer: batched quads and lines in pixel space (origin top-left),
 // an HDR scene with a separate glow target, dual-filter bloom and a final grade.
+import { t } from "./i18n.js";
 
 const VS = `#version 300 es
 in vec2 a_pos; in vec2 a_uv; in vec4 a_col; in float a_glow;
@@ -101,7 +102,7 @@ export class Renderer {
     this.w = w; this.h = h;
     canvas.width = w; canvas.height = h;
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
-    if (!gl) throw new Error("这台电脑的浏览器开不了 WebGL2，画面画不出来。更新显卡驱动，或在 Edge / Chrome 的设置里打开「图形加速」后再试");
+    if (!gl) throw new Error(t("这台电脑的浏览器开不了 WebGL2，画面画不出来。更新显卡驱动，或在 Edge / Chrome 的设置里打开「图形加速」后再试"));
     this.gl = gl;
     this.hdr = !!gl.getExtension("EXT_color_buffer_float");
     this.main = this.program(VS, FS);

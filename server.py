@@ -22,6 +22,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))   # where the program's own files are
 if HERE not in sys.path:
     sys.path.insert(0, HERE)     # analyze.py, midi.py: the Python that travels with the packed program does not add this folder itself
+import i18n                      # noqa: E402  界面的语言（中文 / English），跟 web/i18n.js 同一张表
+from i18n import t               # noqa: E402
 # Packed as a program (打包.py): this file is in app\ and the Python running it is the one in runtime\ beside that.
 PACKED = os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) == os.path.normcase(os.path.join(os.path.dirname(HERE), "runtime"))
 WEB = os.path.join(HERE, "web")
@@ -334,7 +337,7 @@ def run_task(kind, fn, *args):
             State.task["result"] = fn(say, *args)
         except Exception as e:
             State.task["error"] = str(e)
-            say("出错了：" + str(e))
+            say(t("出错了：{e}", e=e))
         finally:
             State.task["running"] = False
     threading.Thread(target=go, daemon=True).start()
@@ -347,24 +350,25 @@ def do_analyze(say):
     return {"ok": True}
 
 
-DEMO_DIR = "示例 铃儿响叮当"
+DEMO_DIR = {"zh": ("示例 铃儿响叮当", "铃儿响叮当.json"), "en": ("Demo Jingle Bells", "Jingle Bells.json")}   # 英文界面另出一份英文的
 
 
 def do_demo(say):
     """首页「先看个示例」: the demo song the program carries (示例\\铃儿响叮当.py). Its sound is synthesized here,
     nothing is downloaded. It goes into 「项目放在」 like any song, is analyzed and opened; once it is there, that
     one is opened as it is (whoever tried things in it finds them again)."""
-    root = os.path.normpath(settings().get("项目放在") or DEFAULT_ROOT)
-    folder = os.path.join(root, DEMO_DIR)
-    proj = os.path.join(folder, "铃儿响叮当.json")
+    root = os.path.normpath(settings().get("项目放在") or default_root())
+    lang = i18n.lang()
+    folder = os.path.join(root, DEMO_DIR[lang][0])
+    proj = os.path.join(folder, DEMO_DIR[lang][1])
     if not os.path.isfile(proj):
-        say("合成示例歌的声音：八条分轨、整首、谱、歌词……")
+        say(t("合成示例歌的声音：八条分轨、整首、谱、歌词……"))
         import importlib.util
         spec = importlib.util.spec_from_file_location("demo_song", os.path.join(HERE, "示例", "铃儿响叮当.py"))
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
-        proj = m.build(folder, [f for f in FONT_CANDIDATES if os.path.isfile(f[1])])
-        say("放在 " + folder)
+        proj = m.build(folder, [f for f in FONT_CANDIDATES if os.path.isfile(f[1])], lang)
+        say(t("放在 {path}", path=folder))
     if not os.path.isfile(os.path.splitext(proj)[0] + ".features.json"):
         import analyze
         analyze.analyze(proj, say)
@@ -383,7 +387,7 @@ def start_export(a):
     if a.get("to") is not None:
         cmd += ["--to", str(a["to"])]
     State.task = {"kind": "export", "running": True, "lines": [], "progress": 0, "error": None, "out": out, "started": time.time()}
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    env = i18n.child_env(dict(os.environ, PYTHONIOENCODING="utf-8"))
     State.child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
                                    env=env, creationflags=NO_WINDOW)
     task = State.task
@@ -400,16 +404,16 @@ def start_export(a):
                 del task["lines"][:-30]
         rc = State.child.wait()
         if task.get("stopped"):
-            task["error"] = "停了"
+            task["error"] = t("停了")
         elif rc != 0 or not os.path.isfile(part):
-            task["error"] = "出视频没成功：" + (" / ".join(task["lines"][-3:]) or "没留下记录")
+            task["error"] = t("出视频没成功：{why}", why=" / ".join(task["lines"][-3:]) or t("没留下记录"))
         else:
             os.replace(part, out)
             State.made.add(os.path.normcase(out))
             task["progress"] = 1
             if a.get("small"):
                 small = os.path.splitext(out)[0] + "_720p.mp4"
-                task["lines"].append("另出 720p……")
+                task["lines"].append(t("另出 720p……"))
                 subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", out, "-vf", "scale=1280:-2:flags=lanczos",
                                 "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "copy", "-movflags", "+faststart", small],
                                creationflags=NO_WINDOW)
@@ -438,24 +442,24 @@ def pick_dialog(kind, start, name):
         pass
     root.update()
     types = {
-        "image": [("图片", "*.png *.webp *.jpg *.jpeg")],
-        "video": [("视频", "*.mp4 *.mov *.mkv *.webm")],
-        "audio": [("音频", "*.wav *.flac *.mp3 *.m4a *.ogg *.aif *.aiff")],
-        "lyrics": [("歌词、字幕", "*.lrc *.srt *.vtt *.ass *.ssa *.txt *.json")],
-        "project": [("项目", "*.json")],
-        "font": [("字体", "*.ttf *.otf *.woff2 *.woff")],
-        "notes": [("谱（MIDI 或 json）", "*.mid *.midi *.json")],
+        "image": [(t("图片"), "*.png *.webp *.jpg *.jpeg")],
+        "video": [(t("视频"), "*.mp4 *.mov *.mkv *.webm")],
+        "audio": [(t("音频"), "*.wav *.flac *.mp3 *.m4a *.ogg *.aif *.aiff")],
+        "lyrics": [(t("歌词、字幕"), "*.lrc *.srt *.vtt *.ass *.ssa *.txt *.json")],
+        "project": [(t("项目"), "*.json")],
+        "font": [(t("字体"), "*.ttf *.otf *.woff2 *.woff")],
+        "notes": [(t("谱（MIDI 或 json）"), "*.mid *.midi *.json")],
     }
     start = start if os.path.isdir(start) else None
     if kind == "folder":
-        p = fd.askdirectory(parent=root, initialdir=start, title="选文件夹")
+        p = fd.askdirectory(parent=root, initialdir=start, title=t("选文件夹"))
     elif kind == "save":
-        p = fd.asksaveasfilename(parent=root, initialdir=start, initialfile=name, defaultextension=".mp4", filetypes=[("视频", "*.mp4")], title="存到")
+        p = fd.asksaveasfilename(parent=root, initialdir=start, initialfile=name, defaultextension=".mp4", filetypes=[(t("视频"), "*.mp4")], title=t("存到"))
     elif kind.endswith("-multi"):
-        ps = fd.askopenfilenames(parent=root, initialdir=start, filetypes=types.get(kind[:-6], []) + [("全部", "*.*")], title="选文件（可以选好几个）")
+        ps = fd.askopenfilenames(parent=root, initialdir=start, filetypes=types.get(kind[:-6], []) + [(t("全部"), "*.*")], title=t("选文件（可以选好几个）"))
         p = "\n".join(os.path.normpath(x) for x in ps)
     else:
-        p = fd.askopenfilename(parent=root, initialdir=start, filetypes=types.get(kind, []) + [("全部", "*.*")], title="选文件")
+        p = fd.askopenfilename(parent=root, initialdir=start, filetypes=types.get(kind, []) + [(t("全部"), "*.*")], title=t("选文件"))
         p = os.path.normpath(p) if p else ""
     return p or ""
 
@@ -464,7 +468,7 @@ def pick(kind, start="", name=""):
     # the answer comes back in a file: a program without a console may have no standard output to write it to
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         tmp = os.path.join(d, "选的.txt")
-        subprocess.run(SELF + ["--pick", kind, start or "", name or "", tmp], timeout=900, creationflags=NO_WINDOW)
+        subprocess.run(SELF + ["--pick", kind, start or "", name or "", tmp], timeout=900, creationflags=NO_WINDOW, env=i18n.child_env())
         try:
             with open(tmp, encoding="utf-8") as f:
                 return f.read().strip()
@@ -475,7 +479,13 @@ def pick(kind, start="", name=""):
 # ---------------------------------------------------------------- a new song, step by step (the editor's setup pages)
 
 SETTINGS = os.path.join(LOCAL, "设置.json")
-DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), "Documents", "声声入画")
+def default_root():
+    """没设过「项目放在」时项目放哪：文档里已经有 声声入画 或 Stemscape 夹就接着用那个，都没有照现在的语言起"""
+    docs = os.path.join(os.path.expanduser("~"), "Documents")
+    for n in ("声声入画", "Stemscape"):
+        if os.path.isdir(os.path.join(docs, n)):
+            return os.path.join(docs, n)
+    return os.path.join(docs, "Stemscape" if i18n.lang() == "en" else "声声入画")
 
 
 def settings():
@@ -497,22 +507,25 @@ THEME_ID = re.compile(r"[a-z]{1,20}")   # 界面颜色那几套的名字（web/t
 
 
 def editor_page():
-    """editor.html with 设置.json's 界面 filled into the line at its head, so the page starts in those colours."""
+    """editor.html with 设置.json's 界面 (colours) and lang filled into the lines at its head, so the page starts in them.
+    没设过语言：Windows 的区域或语言列表第一位是中文的填 zh（每回现看、不存，系统换了跟着变），都不是填 null，页面照 navigator.language。"""
     with open(os.path.join(WEB, "editor.html"), encoding="utf-8") as f:
         html = f.read()
-    v = settings().get("界面")
+    s = settings()
+    v = s.get("界面")
     v = v if isinstance(v, str) and THEME_ID.fullmatch(v) else None
-    return html.replace("/*界面*/null", "/*界面*/" + json.dumps(v), 1)
+    lang = s.get("lang") if s.get("lang") in ("zh", "en") else "zh" if i18n.system_zh() else None
+    return html.replace("/*界面*/null", "/*界面*/" + json.dumps(v), 1).replace("/*语言*/null", "/*语言*/" + json.dumps(lang), 1)
 
 
 def safe_name(name):
-    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "新歌"
+    return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or t("新歌")
 
 
 def setup_new(a):
     """Make an empty project in <root>/<name>/; the setup pages fill in the song, the stems and the lyrics."""
-    name = (a.get("name") or "新歌").strip()
-    root = os.path.normpath(a.get("dir") or settings().get("项目放在") or DEFAULT_ROOT)
+    name = (a.get("name") or t("新歌")).strip()
+    root = os.path.normpath(a.get("dir") or settings().get("项目放在") or default_root())
     folder = os.path.join(root, safe_name(name))
     k = 2
     while os.path.exists(folder):
@@ -520,17 +533,17 @@ def setup_new(a):
         k += 1
     os.makedirs(folder)
     proj_path = os.path.join(folder, safe_name(name) + ".json")
-    fonts = []
+    fonts, fd = [], subdir("font", folder)
     for family, src in FONT_CANDIDATES:
         if os.path.isfile(src):
-            os.makedirs(os.path.join(folder, SUBDIR["font"]), exist_ok=True)
-            shutil.copyfile(src, os.path.join(folder, SUBDIR["font"], os.path.basename(src)))
-            fonts.append({"family": family, "file": SUBDIR["font"] + "/" + os.path.basename(src)})
+            os.makedirs(os.path.join(folder, fd), exist_ok=True)
+            shutil.copyfile(src, os.path.join(folder, fd, os.path.basename(src)))
+            fonts.append({"family": family, "file": fd + "/" + os.path.basename(src)})
     proj = {
         "title": name, "width": 1920, "height": 1080, "fps": 30, "setup": {"step": 1},
         "fonts": fonts,
         "palettes": DEFAULT_PALETTES,
-        "sections": [{"t": 0, "palette": 0, "name": "开头"}],
+        "sections": [{"t": 0, "palette": 0, "name": t("开头")}],
         "post": {"bloom": 0.85, "chroma": 0.8, "vignette": 0.6, "grain": 0.02},
         "tracks": [], "elements": [],
     }
@@ -547,14 +560,28 @@ def setup_new(a):
 
 
 SUBDIR = {"mix": "", "stem": "分轨", "image": "素材", "video": "素材", "font": "素材", "notes": "谱"}
+SUBDIR_EN = {"分轨": "stems", "素材": "assets", "谱": "scores", "整首": "mix"}    # 英文界面新建的项目里这几个夹、整首用这些名字
+
+
+def subdir(kind, base=None):
+    """项目夹里放这类文件的子夹：夹里已经有了（中文名或英文名的）就接着用那个，没有照现在的语言起名"""
+    zh = SUBDIR[kind]
+    if not zh:
+        return ""
+    base = base or base_dir()
+    for name in (zh, SUBDIR_EN[zh]):
+        if os.path.isdir(os.path.join(base, name)):
+            return name
+    return SUBDIR_EN[zh] if i18n.lang() == "en" else zh
 
 
 def dest_for(kind, filename):
     name = os.path.basename(filename)
     stem, ext = os.path.splitext(name)
-    if kind == "mix":
-        stem = "整首"
-    d = os.path.join(base_dir(), SUBDIR[kind])
+    if kind == "mix":       # 整首：项目夹里已经有的（整首.* 或 mix.*）就照那个名字换掉，没有照现在的语言起名
+        have = {os.path.splitext(f)[0] for f in os.listdir(base_dir())}
+        stem = next((s for s in ("整首", SUBDIR_EN["整首"]) if s in have), SUBDIR_EN["整首"] if i18n.lang() == "en" else "整首")
+    d = os.path.join(base_dir(), subdir(kind))
     os.makedirs(d, exist_ok=True)
     dest = os.path.join(d, stem + ext)
     k = 2
@@ -580,7 +607,7 @@ def took(kind, dest, shown):
 def import_file(kind, src):
     src = os.path.normpath(src)
     if not os.path.isfile(src):
-        raise ValueError("文件不在：" + src)
+        raise ValueError(t("文件不在：{path}", path=src))
     if src.lower().startswith(base_dir().lower() + os.sep):
         return took(kind, src, src)          # 选的就是项目夹里已有的文件：直接用，不再拷一份 _2
     dest = dest_for(kind, src)
@@ -762,9 +789,16 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 left -= len(chunk)
 
+    def take_lang(self):
+        """页面每个请求都带着 cookie lang（web/i18n.js 写的）：照它说话，后台线程接着用最近一次的"""
+        m = re.search(r"(?:^|;)\s*lang=(zh|en)\b", self.headers.get("Cookie") or "")
+        if m:
+            i18n.use(m.group(1))
+
     def do_GET(self):
         if self.foreign():
             return self.refuse()
+        self.take_lang()
         State.seen = time.time()
         u = urllib.parse.urlparse(self.path)
         p = urllib.parse.unquote(u.path)
@@ -823,7 +857,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/assets":
             return self.send_json(State.orig)
         if p == "/api/settings":
-            return self.send_json({**settings(), "默认放在": DEFAULT_ROOT})
+            return self.send_json({**settings(), "默认放在": default_root()})
         m = re.match(r"/a/(\d+)$", p)
         if m and int(m.group(1)) < len(State.assets):
             ap = State.assets[int(m.group(1))]
@@ -894,6 +928,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.foreign():
             return self.refuse()
+        self.take_lang()
         State.seen = time.time()
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
@@ -923,7 +958,7 @@ class Handler(BaseHTTPRequestHandler):
                 f.write(chunk)
                 left -= len(chunk)
         if left:
-            raise ValueError("没传完（传到一半的留在 " + tmp + "）")
+            raise ValueError(t("没传完（传到一半的留在 {path}）", path=tmp))
         os.replace(tmp, dest)
         log(f"uploaded {kind} {dest} ({n / 1e6:.1f} MB)")
         return took(kind, dest, name)
@@ -954,11 +989,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         # ---- editor
         a = json.loads(body or b"{}")
-        if path == "/api/settings":     # 页面上只写界面颜色；项目放在哪是新建一首时记的
-            v = a.get("界面")
-            if not (isinstance(v, str) and THEME_ID.fullmatch(v)):
-                return self.send_json({"ok": False, "error": "界面颜色的名字不对"}, 400)
-            set_setting("界面", v)
+        if path == "/api/settings":     # 页面上只写界面颜色、语言；项目放在哪是新建一首时记的
+            if "lang" in a:
+                if a["lang"] not in ("zh", "en"):
+                    return self.send_json({"ok": False, "error": t("语言只能是 zh 或 en")}, 400)
+                set_setting("lang", a["lang"])
+                i18n.use(a["lang"])
+            if "界面" in a or "lang" not in a:
+                v = a.get("界面")
+                if not (isinstance(v, str) and THEME_ID.fullmatch(v)):
+                    return self.send_json({"ok": False, "error": t("界面颜色的名字不对")}, 400)
+                set_setting("界面", v)
             return self.send_json({"ok": True})
         if path == "/api/save":
             return self.send_json(save_project(a))
@@ -979,7 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/asset":
             p = os.path.normpath(a["path"])
             if not os.path.isfile(p):
-                return self.send_json({"ok": False, "error": "文件不在：" + p})
+                return self.send_json({"ok": False, "error": t("文件不在：{path}", path=p)})
             url = register(p)
             return self.send_json({"ok": True, "url": url, "orig": State.orig[State.assets.index(p)]})
         if path == "/api/lyrics/import":
@@ -1000,7 +1041,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/score":
             p = asset_path(a["path"]) or os.path.normpath(a["path"])
             if not os.path.isfile(p):
-                return self.send_json({"ok": False, "error": "文件不在：" + p})
+                return self.send_json({"ok": False, "error": t("文件不在：{path}", path=p)})
             return self.send_json({"ok": True, **score_tracks(p)})
         if path == "/api/role":
             return self.send_json({"role": role_of(a.get("name", "")) or "other"})
@@ -1008,7 +1049,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({n: role_of(n) or "other" for n in a.get("names", [])})
         if path == "/api/export/start":
             if State.task.get("running"):
-                return self.send_json({"ok": False, "error": "还有一件在做"})
+                return self.send_json({"ok": False, "error": t("还有一件在做")})
             start_export(a)
             return self.send_json({"ok": True})
         if path == "/api/export/stop":
@@ -1021,12 +1062,12 @@ class Handler(BaseHTTPRequestHandler):
             elif os.path.isdir(target):
                 subprocess.Popen(f'explorer "{target}"')
             else:
-                return self.send_json({"ok": False, "error": "找不到：" + target}, 400)
+                return self.send_json({"ok": False, "error": t("找不到：{path}", path=target)}, 400)
             return self.send_json({"ok": True})
         if path == "/api/openfile":     # 「播放」: only a film this run has exported, never whatever file a request names
             target = os.path.normcase(os.path.normpath(a["path"]))
             if target not in State.made or not os.path.isfile(target):
-                return self.send_json({"ok": False, "error": "只能播放这回出好的片子"}, 400)
+                return self.send_json({"ok": False, "error": t("只能播放这回出好的片子")}, 400)
             os.startfile(target)
             return self.send_json({"ok": True})
         self.send_bytes(b"not found", "text/plain", 404)
@@ -1034,6 +1075,15 @@ class Handler(BaseHTTPRequestHandler):
 
 class QuietServer(ThreadingHTTPServer):
     daemon_threads = True
+    # On Windows, SO_REUSEADDR (what HTTPServer sets) lets a second program bind a port that is already being listened on,
+    # and the two then share its connections at random: an export next to the open editor, or two exports at once,
+    # would draw into each other. There the port is bound for this program alone, so a second bind fails instead.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def handle_error(self, request, client_address):
         if isinstance(sys.exc_info()[1], (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
@@ -1101,14 +1151,14 @@ def find_browser():
     for b in browsers():
         if b and os.path.isfile(b):
             return b
-    fail("找不到 Edge 或 Chrome：窗口和出视频都要用它来画。装上其中一个再打开。")
+    fail(t("找不到 Edge 或 Chrome：窗口和出视频都要用它来画。装上其中一个再打开。"))
 
 
 def fail(msg):
     """Stop with a message the person will see: without a console, in a box."""
     if sys.__stdout__ is None and os.name == "nt":
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, msg, "声声入画", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, msg, t("声声入画"), 0x10)
     raise SystemExit(msg)
 
 
@@ -1250,10 +1300,12 @@ def main():
             f.write(pick_dialog(*sys.argv[2:5]))
         return
     adopt_old_home()
+    if "STEMSCAPE_LANG" not in os.environ:     # 另开的子进程照开它的那头；自己开起来的照设置（没设过的看 Windows，见 i18n._system）
+        i18n.use(settings().get("lang"))
     setup_output()
     ap = argparse.ArgumentParser()
     ap.add_argument("project", nargs="?")
-    ap.add_argument("--port", type=int, default=8812)
+    ap.add_argument("--port", type=int, help="default: 8812 for the editor, any free port for --export / --shots")
     ap.add_argument("--open", action="store_true")
     ap.add_argument("--app", action="store_true", help="a window of its own; quit when it is closed")
     ap.add_argument("--devtools", type=int, help=argparse.SUPPRESS)     # for tests: see app_window
@@ -1269,6 +1321,8 @@ def main():
     a = ap.parse_args()
 
     editing = not (a.export or a.shots)
+    if a.port is None:
+        a.port = 8812 if editing else 0     # exports and shots keep off the editor's port, so several can run at once
     app = editing and (a.app or PACKED) and not a.nowin
     there = running(a.port) if editing else None
     if there is not None and app and there["build"] != BUILD:
@@ -1290,7 +1344,7 @@ def main():
             import urllib.request
             req = urllib.request.Request(url + "api/open", json.dumps({"path": os.path.abspath(a.project)}).encode(), {"Content-Type": "application/json"})
             urllib.request.urlopen(req, timeout=10).read()
-        print(f"已经开着了：{url}", flush=True)
+        print(t("已经开着了：{url}", url=url), flush=True)
         if app:
             # its window comes forward; another one only for a project asked for by name, or when none can be found
             if a.project or not front(there.get("win")):
@@ -1326,7 +1380,7 @@ def main():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     if not State.export_args:
         url = f"http://127.0.0.1:{port}/"
-        print(f"声声入画开好了：{url}" + ("" if app else "  （关掉这个窗口就停）"), flush=True)
+        print(t("声声入画开好了：{url}", url=url) + ("" if app else t("  （关掉这个窗口就停）")), flush=True)
         win = None
         if app:
             win = app_window(url, a.devtools)
@@ -1353,10 +1407,10 @@ def main():
         stop_export()
         log("quit")
         return
-    t = time.time()
+    t0 = time.time()
     ok = run_headless(port, a.timeout, a.stall)
     httpd.shutdown()
-    print(f"{'done' if ok else 'TIMEOUT'} in {time.time() - t:.0f}s", State.result, flush=True)
+    print(f"{'done' if ok else 'TIMEOUT'} in {time.time() - t0:.0f}s", State.result, flush=True)
     sys.exit(0 if ok and State.result.get("rc", 0) == 0 and not State.result.get("error") else 1)
 
 

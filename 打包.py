@@ -15,7 +15,7 @@ one that travels with the program.
     runtime\\        that Python as python.org ships it (the very same files, so they keep the Python Software
                      Foundation's signature), its library zipped the way the "embeddable" download has it,
                      plus numpy and Pillow
-    app\\            the program: server.py, analyze.py, midi.py, lyrics.py, web\\, 字体\\, 示例\\, ffmpeg\\ffmpeg.exe, 版本.txt
+    app\\            the program: server.py, analyze.py, midi.py, lyrics.py, i18n.py, web\\, 字体\\, 示例\\, ffmpeg\\ffmpeg.exe, 版本.txt
     LICENSE          this program's licence (GPL 3 or later); 第三方许可.md: what the things it carries are under.
                      ffmpeg's own licence and build notes (which say where its source is) sit beside ffmpeg.exe.
 
@@ -51,7 +51,7 @@ OUT = os.path.join(HERE, "发行")
 VER = f"{sys.version_info.major}{sys.version_info.minor}"       # 314
 # parts of Python's own library the program has no use for (tests, IDLE, pip's installer, ...)
 LIB_SKIP = {"site-packages", "test", "idlelib", "turtledemo", "ensurepip", "venv", "pydoc_data", "__pycache__", "__phello__"}
-PROGRAM = ["server.py", "analyze.py", "midi.py", "lyrics.py"]
+PROGRAM = ["server.py", "analyze.py", "midi.py", "lyrics.py", "i18n.py"]
 DEMO = ["造示例.py", "铃儿响叮当.py"]      # from 示例\: the demo song (铃儿响叮当.py borrows its instruments from 造示例.py)
 LEGAL = ["LICENSE", "第三方许可.md"]      # beside 声声入画.exe
 # the one time everything that goes out carries, in UTC (see the top of this file)

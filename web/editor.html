@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>声声入画</title>
-<script>window.界面 = /*界面*/null; document.documentElement.dataset.theme = window.界面 || (() => { try { return localStorage.getItem("分轨可视化.界面"); } catch (e) { return null; } })() || "jelly";</script>   <!-- the server fills in 设置.json's 界面, so the page starts in it; the old localStorage value until theme.js moves it over -->
+<script>window.语言 = /*语言*/null; window.界面 = /*界面*/null; document.documentElement.dataset.theme = window.界面 || (() => { try { return localStorage.getItem("分轨可视化.界面"); } catch (e) { return null; } })() || "jelly";</script>   <!-- the server fills in 设置.json's 界面, so the page starts in it; the old localStorage value until theme.js moves it over -->
 <link rel="stylesheet" href="/web/editor.css">
 <link rel="icon" href="/web/图标.png">
 <script>try { new EventSource("/api/alive"); } catch (e) {}</script>   <!-- tells the program this window is still open -->

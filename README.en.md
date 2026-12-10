@@ -4,7 +4,7 @@
 
 A stem-driven music visualizer. The Chinese name, 声声入画, means "every sound goes into the picture". Turn the stems of a song into one moving picture. Each stem drives one thing in the scene: the kick pumps the ring in the middle, the bass runs along the floor, the melody falls as stars, guitars strike as lightning. Lyrics and your own image and video blocks go on top, and the result is exported frame by frame as 1080p video. Everything on screen is computed frame by frame by code from the audio; none of it is an image made by generative AI.
 
-The interface is in Chinese only for now. The button names below are quoted as they appear on screen.
+The interface comes in English and Chinese. Until you switch it, it starts in Chinese when the Windows regional format or the top language in the Windows language list is Chinese (even with an English display language), and otherwise follows the browser's language; the "中文" / "English" button next to the colour button at the top right (also on the home page and in the new-song steps) switches it. The button names below are quoted as they appear in the English interface.
 
 ![The editor: one card per stem on the left, the picture in the middle, the things in the picture on the right. The song is the built-in demo, Jingle Bells.](截图/编辑器.jpg)
 
@@ -14,17 +14,17 @@ Needs Windows 10 or 11 (64-bit) with Edge or Chrome installed (Edge ships with W
 
 1. Download `Stemscape_Windows_<version>.zip` from Releases and extract the whole folder. (The "Source code" archives and the `ffmpeg-…-source` file next to it are source code; you do not need them to use the program.)
 2. Double-click `声声入画.exe`. Python, numpy and ffmpeg are bundled; there is nothing else to install.
-3. To see what it does first, click 「先看个示例：《铃儿响叮当》」 on the home page. A few seconds later a finished demo opens (Jingle Bells, the picture above): eight synthesized stems, a score, lyrics and a ready-made scene that you can play, change and export.
-4. For your own song, click 「＋ 新建一首」 (new song) and follow the three steps: the full mix, the stems, the lyrics. Then add effects one at a time on the 「跟着搭」 page, or all at once with 「全部照建议加上」, and export with 「出视频」.
+3. To see what it does first, click "Try the demo: Jingle Bells" on the home page. A few seconds later a finished demo opens (Jingle Bells, the picture above): eight synthesized stems, a score, lyrics and a ready-made scene that you can play, change and export.
+4. For your own song, click "＋ New song" and follow the three steps: the full mix, the stems, the lyrics. Then add effects one at a time on the "Guide" page, or all at once with "Add all as suggested", and export with "Export".
 
-No stems? In step 2 click 「没有分轨，只用整首」. The mix is split into low, mid and high bands that stand in for stems.
+No stems? In step 2 click "No stems, just the mix". The mix is split into low, mid and high bands that stand in for stems.
 
 Windows may stop the first launch:
 
 - "Windows protected your PC" (SmartScreen): click "More info", then "Run anyway". The launcher is not code-signed, so Windows does not know it yet. Its source is `启动器.cs`; all it does is start the bundled Python. To avoid the prompt, right-click the zip before extracting, open Properties and tick "Unblock".
 - With Smart App Control turned on (Windows 11), unsigned programs are blocked with no "Run anyway". Turn Smart App Control off in Windows Security > App & browser control, or run from source.
 
-The picture flashes and shakes with the drums. If you are sensitive to flashing lights, be careful; the screen pump (「整体」 page) and the whitening of 「重击」 (「整屏泛白多少」) can be turned down.
+The picture flashes and shakes with the drums. If you are sensitive to flashing lights, be careful; the screen pump ("Overall" page) and the whitening of "Impact" ("Screen whitening") can be turned down.
 
 To remove it, delete the extracted folder and `%LOCALAPPDATA%\声声入画\`.
 
@@ -35,20 +35,20 @@ To remove it, delete the extracted folder and `%LOCALAPPDATA%\声声入画\`.
 - **Lyrics**: .lrc, .srt, .vtt, .ass / .ssa, or plain text that you time by tapping Enter while the song plays. The text encoding is detected (UTF-8, UTF-16, GB18030, Big5, Shift-JIS). Two lines at the same time are read as original and translation.
 - **Your own blocks**: images (png, webp, jpg) and videos (mp4, mov, mkv, webm). Either can show up for just part of the song, fading in and out.
 
-Every file you add is copied into the song's own project folder, by default under `Documents\声声入画\`.
+Every file you add is copied into the song's own project folder, by default under `Documents\Stemscape\` (`Documents\声声入画\` if that folder is already there).
 
 ## Two looks
 
-Every effect can be drawn in either of two looks, picked for the whole picture on the 「整体」 page and per effect in its own settings.
+Every effect can be drawn in either of two looks, picked for the whole picture on the "Overall" page and per effect in its own settings.
 
-- **Neon (霓虹灯)**, what older projects without a look get: everything is a neon tube on a dark, tinted background. A tube has four layers from the bottom up: a dark gap that lifts it off the glow behind it, a coloured halo, the body, and a core that burns towards white. Tubes come in three weights (at 1080p the core is about 5–6 px for the main things, 2.5 for the supporting ones, 1 for details). The ring, the beams, the falling stars and the sun are reflected in the floor. The punch of a beat goes into the shape, not the brightness: on a hit the core thickens and burns white, the ring springs out and sends a wave across the floor, and the frame as a whole hardly brightens. Things switch on and off like neon signs, with a flicker. Measured on the demo with everything else off, a kick lifts the average brightness of the frame (320×180 grey, 0–255) by 5–6 levels for the ring and by at most 3 for anything else, and a whole song has no more than 3 big flashes (a jump of 18 levels in one frame) in any 10 seconds.
-- **Comic (漫画块)**, what a new song starts with: solid flat shapes with dark edges; a beat springs the shapes and pushes the picture with ripples and the camera.
+- **Neon**, what older projects without a look get: everything is a neon tube on a dark, tinted background. A tube has four layers from the bottom up: a dark gap that lifts it off the glow behind it, a coloured halo, the body, and a core that burns towards white. Tubes come in three weights (at 1080p the core is about 5–6 px for the main things, 2.5 for the supporting ones, 1 for details). The ring, the beams, the falling stars and the sun are reflected in the floor. The punch of a beat goes into the shape, not the brightness: on a hit the core thickens and burns white, the ring springs out and sends a wave across the floor, and the frame as a whole hardly brightens. Things switch on and off like neon signs, with a flicker. Measured on the demo with everything else off, a kick lifts the average brightness of the frame (320×180 grey, 0–255) by 5–6 levels for the ring and by at most 3 for anything else, and a whole song has no more than 3 big flashes (a jump of 18 levels in one frame) in any 10 seconds.
+- **Comic**, what a new song starts with: solid flat shapes with dark edges; a beat springs the shapes and pushes the picture with ripples and the camera.
 
-How far the bloom spreads (「光晕散多远」, `post.tail`) follows the look unless you set it: 0.5 for neon, so the light stays close to the tubes and the black stays black; 1 for comic. So does the screen pump on the kick (「整屏明暗」, `pump.amount`): 0.03 for neon, 0.09 for comic. Neon tubes already burn close to white, so lifting the whole frame on every kick turns into flashing.
+How far the bloom spreads ("Bloom spread", `post.tail`) follows the look unless you set it: 0.5 for neon, so the light stays close to the tubes and the black stays black; 1 for comic. So does the screen pump on the kick ("Screen pump", `pump.amount`): 0.03 for neon, 0.09 for comic. Neon tubes already burn close to white, so lifting the whole frame on every kick turns into flashing.
 
-A song can also change looks part-way, so one look does not wear thin: each section can pick neon or comic (「画风」 in the section table, `sections[i].look`) and keeps it until the next section that picks one. With a wipe, the change rides the seam: outside it the old look, inside it the new one, the edge drawn in the new look. Without a wipe the look changes on the section's first frame. The section's look only applies to effects without their own `hit`, and the finish (bloom, chroma, vignette, grain, bloom spread) and the screen pump switch to that look's own set. A lyric line, and the title card, keeps one look from the moment it appears until it leaves: the look of the section it is in 0.3 s after it appears, since a section usually starts on a line and the line, snapped to its note, often comes a few milliseconds early.
+A song can also change looks part-way, so one look does not wear thin: each section can pick neon or comic ("Look" in the section table, `sections[i].look`) and keeps it until the next section that picks one. With a wipe, the change rides the seam: outside it the old look, inside it the new one, the edge drawn in the new look. Without a wipe the look changes on the section's first frame. The section's look only applies to effects without their own `hit`, and the finish (bloom, chroma, vignette, grain, bloom spread) and the screen pump switch to that look's own set. A lyric line, and the title card, keeps one look from the moment it appears until it leaves: the look of the section it is in 0.3 s after it appears, since a section usually starts on a line and the line, snapped to its note, often comes a few milliseconds early.
 
-A section can also change styles (「样子」 in the section table, `sections[i].style`): from that section on, every effect of a kind is drawn in the style picked for it, for example `{"sky": "aurora", "ring": "halo"}`, until the next section that picks one for that kind; `"own"` goes back to each effect's own style. A style change rides the section's wipe just like a look change does, and leaves the finish, the screen pump and the colour fade alone.
+A section can also change styles ("Style" in the section table, `sections[i].style`): from that section on, every effect of a kind is drawn in the style picked for it, for example `{"sky": "aurora", "ring": "halo"}`, until the next section that picks one for that kind; `"own"` goes back to each effect's own style. A style change rides the section's wipe just like a look change does, and leaves the finish, the screen pump and the colour fade alone.
 
 ## Privacy
 
@@ -68,4 +68,4 @@ Copyright © 2026 肉肉皮. Released under GPL-3.0-or-later, see `LICENSE`. Vid
 
 The packaged build also carries FFmpeg, Python, NumPy, Pillow and two fonts, each under its own license. See `第三方许可.md`.
 
-The demo song is Jingle Bells. Its tune and English words were published by J. L. Pierpont in 1857 and are in the public domain. The arrangement is written and synthesized by the program itself (no recording is used), and the Chinese lines were written for this demo. The script that makes the song (`示例\铃儿响叮当.py`) is part of the program and under the GPL. The demo song itself (the arrangement, the synthesized audio, the score and the Chinese lines) is additionally dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): use it, change it and post videos of it freely, with no credit and no license notice.
+The demo song is Jingle Bells. Its tune and English words were published by J. L. Pierpont in 1857 and are in the public domain. The arrangement is written and synthesized by the program itself (no recording is used), and the Chinese lines were written for this demo; the English interface opens its own copy of the demo, sung in the original English words. The script that makes the song (`示例\铃儿响叮当.py`) is part of the program and under the GPL. The demo song itself (the arrangement, the synthesized audio, the score and the Chinese lines) is additionally dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): use it, change it and post videos of it freely, with no credit and no license notice.

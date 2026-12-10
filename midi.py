@@ -14,6 +14,8 @@ whole file), SMPTE time division, and the same pitch overlapping itself (offs cl
 import bisect
 import os
 
+import i18n
+
 
 class MidiError(ValueError):
     pass
@@ -23,13 +25,13 @@ def _vlq(data, pos):
     n = 0
     for _ in range(4):
         if pos >= len(data):
-            raise MidiError("文件读到一半断了")
+            raise MidiError(i18n.t("文件读到一半断了"))
         b = data[pos]
         pos += 1
         n = (n << 7) | (b & 0x7F)
         if not b & 0x80:
             return n, pos
-    raise MidiError("长度写坏了")
+    raise MidiError(i18n.t("长度写坏了"))
 
 
 def _text(b):
@@ -56,7 +58,7 @@ def _track(data):
             if b < 0xF0:
                 status = b           # channel messages set running status; meta and sysex leave it alone
         elif status is None:
-            raise MidiError("开头就省了状态字节（running status 没有可接的）")
+            raise MidiError(i18n.t("开头就省了状态字节（running status 没有可接的）"))
         else:
             b = status
         if b == 0xFF:
@@ -83,7 +85,7 @@ def _track(data):
             pos += 1
             continue
         if pos + 2 > len(data):
-            raise MidiError("文件读到一半断了")
+            raise MidiError(i18n.t("文件读到一半断了"))
         p, v = data[pos], data[pos + 1]
         pos += 2
         if hi == 0x90 and v > 0:
@@ -103,11 +105,11 @@ def read(path):
     with open(path, "rb") as f:
         data = f.read()
     if data[:4] != b"MThd":
-        raise MidiError("不是 MIDI 文件：" + os.path.basename(path))
+        raise MidiError(i18n.t("不是 MIDI 文件：{name}", name=os.path.basename(path)))
     hlen = int.from_bytes(data[4:8], "big")
     fmt, ntrk, div = int.from_bytes(data[8:10], "big"), int.from_bytes(data[10:12], "big"), int.from_bytes(data[12:14], "big")
     if fmt not in (0, 1):
-        raise MidiError(f"只认 format 0、1，这份是 format {fmt}")
+        raise MidiError(i18n.t("只认 format 0、1，这份是 format {n}", n=fmt))
     pos = 8 + hlen
     tracks = []
     while pos + 8 <= len(data) and len(tracks) < ntrk:
@@ -125,7 +127,7 @@ def read(path):
         to_sec = lambda t: t * per_tick
     else:
         if not div:
-            raise MidiError("每拍几个 tick 写的是 0")
+            raise MidiError(i18n.t("每拍几个 tick 写的是 0"))
         changes = {}
         for _, tempos, _, _ in tracks:
             for t, us in tempos:
@@ -166,8 +168,8 @@ def summary(path):
         split = len(chans) > 1
         for ch in (chans if split else [None]):
             rows = [r for r in t["notes"] if ch is None or r[4] == ch]
-            base = t["name"] or f"第 {t['index']} 轨"
-            row = {"index": t["index"], "name": base + (f" · 通道 {ch + 1}" if split else ""), "trackName": t["name"],
+            base = t["name"] or i18n.t("第 {n} 轨", n=t["index"])
+            row = {"index": t["index"], "name": base + (i18n.t(" · 通道 {n}", n=ch + 1) if split else ""), "trackName": t["name"],
                    "notes": len(rows), "lo": min(r[1] for r in rows), "hi": max(r[1] for r in rows),
                    "drum": all(r[4] == 9 for r in rows)}
             if row["drum"]:
@@ -190,7 +192,7 @@ def notes(path, track, channel=None, pitches=None):
     else:
         t = next((x for x in m["tracks"] if (x["index"] if isinstance(track, int) else x["name"]) == track), None)
         if t is None:
-            have = "、".join(f"{x['index']}「{x['name']}」" for x in m["tracks"] if x["notes"])
-            raise MidiError(f"{os.path.basename(path)} 里没有轨 {track!r}；有音的轨：{have}")
+            have = i18n.t("、").join(i18n.t("{n}「{name}」", n=x["index"], name=x["name"]) for x in m["tracks"] if x["notes"])
+            raise MidiError(i18n.t("{file} 里没有轨 {track}；有音的轨：{have}", file=os.path.basename(path), track=repr(track), have=have))
         pool = t["notes"]
     return _clean([r for r in pool if (channel is None or r[4] == channel - 1) and (not pitches or r[1] in pitches)])

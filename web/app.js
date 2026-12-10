@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The render page: export frame by frame, take shots, or just play (no editing). The editor is editor.js.
 import { Scene, loadFonts, loadAssets } from "./scene.js";
+import { t } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -82,8 +83,8 @@ function preview(scene, project) {
   const seek = $("seek"), time = $("time"), play = $("play");
   seek.max = scene.duration;
   play.onclick = () => (audio.paused ? audio.play() : audio.pause());
-  audio.onplay = () => (play.textContent = "暂停");
-  audio.onpause = () => (play.textContent = "播放");
+  audio.onplay = () => (play.textContent = t("暂停"));
+  audio.onpause = () => (play.textContent = t("播放"));
   seek.oninput = () => { audio.currentTime = +seek.value; };
   document.addEventListener("keydown", (e) => {
     if (e.code === "Space") { e.preventDefault(); play.onclick(); }
