@@ -33,7 +33,7 @@ To remove it, delete the extracted folder and `%LOCALAPPDATA%\声声入画\`.
 - **Audio** (mix and stems): wav, flac, mp3, m4a, ogg, aiff.
 - **Scores** (optional): MIDI, format 0 or 1. A stem with a score knows the pitch and length of every note; without one, onsets and pitches are estimated from the audio. A score that starts earlier or later than the audio is aligned automatically and can be nudged by hand.
 - **Lyrics**: .lrc, .srt, .vtt, .ass / .ssa, or plain text that you time by tapping Enter while the song plays. The text encoding is detected (UTF-8, UTF-16, GB18030, Big5, Shift-JIS). Two lines at the same time are read as original and translation.
-- **Your own blocks**: images (png, webp, jpg) and videos (mp4, mov, mkv, webm).
+- **Your own blocks**: images (png, webp, jpg) and videos (mp4, mov, mkv, webm). Either can show up for just part of the song, fading in and out.
 
 Every file you add is copied into the song's own project folder, by default under `Documents\声声入画\`.
 

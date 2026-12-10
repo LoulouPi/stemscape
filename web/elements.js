@@ -2762,7 +2762,7 @@ class Title {
 // ---------------------------------------------------------------- image block: a picture standing in the scene, lit by it
 class ImageBlock {
   constructor(c, ctx) {
-    this.c = Object.assign({ x: 0.84, bottom: 1.02, height: 0.66, rim: "a", depth: 0.85, sway: 0.008, hit: 0 }, c);
+    this.c = Object.assign({ x: 0.84, bottom: 1.02, height: 0.66, rim: "a", depth: 0.85, sway: 0.008, hit: 0, from: 0, to: 0, fade: 0.5 }, c);
     const img = ctx.images[this.c.src];
     this.ok = !!img;
     if (!img) return;
@@ -2799,8 +2799,21 @@ class ImageBlock {
     }
   }
   dispose() { if (this.ok) { [this.tex, this.sil, this.rimIn, this.rimOut, ...(this.neon || [])].forEach((x) => x && this.r.deleteTexture(x)); } }
+  // 只在 from 到 to 之间出现（0 是一直在），进出照 fade 淡入淡出；容差跟视频块（Panel.visible）一样
+  visible(t) {
+    const c = this.c;
+    return !(c.from > 0 && t < c.from - 0.05) && !(c.to > 0 && t > c.to + 0.05);
+  }
+  alphaAt(t) {
+    const c = this.c;
+    if (!(c.from > 0 || c.to > 0)) return 1;
+    const fd = Math.max(0.01, c.fade), ain = c.from > 0 ? smooth01((t - c.from) / fd) : 1, aout = c.to > 0 ? smooth01((c.to - t) / fd) : 1;
+    return Math.min(ain, aout);
+  }
   draw(f) {
-    if (!this.ok) return;
+    if (!this.ok || !this.visible(f.t)) return;
+    const a = this.alphaAt(f.t);   // 灯管、贴纸的边和投影、图本身都乘它
+    if (a <= 0.002) return;
     const { r, W, H, t, F } = f, c = this.c, col = pc(f, c.rim);
     const p = c.kick ? Math.min(1.2, F.punch(c.kick, t, 0.1)) : 0;
     let h = c.height * H * (1 + 0.02 * p), w = h * this.aspect;
@@ -2813,20 +2826,20 @@ class ImageBlock {
     r.setXf(f.xf(c.depth));
     if (c.hit > 0) {   // a sticker: hard shadow, dark edge, light edge, then the picture at its own brightness
       const ew = w * this.growX, eh = h * this.growY, off = h * 0.016, k = solidK(f), lit = 0.9 + 0.1 * f.I;
-      r.quad(this.rimOut, "alpha", cx + off, cy + off * 1.2, ew, eh, rot, over(shade(col, 0.55).map((v) => v * k), 1), 0);
-      r.quad(this.rimOut, "alpha", cx, cy, ew, eh, rot, over(inkOf(f.pal), 1), 0);
-      r.quad(this.rimIn, "alpha", cx, cy, ew, eh, rot, over(tint(col, 0.82).map((v) => v * (0.9 + 0.1 * f.I)), 1), 0);
-      r.quad(this.tex, "alpha", cx, cy, w, h, rot, [lit, lit, lit, 1], 0);
+      r.quad(this.rimOut, "alpha", cx + off, cy + off * 1.2, ew, eh, rot, over(shade(col, 0.55).map((v) => v * k), a), 0);
+      r.quad(this.rimOut, "alpha", cx, cy, ew, eh, rot, over(inkOf(f.pal), a), 0);
+      r.quad(this.rimIn, "alpha", cx, cy, ew, eh, rot, over(tint(col, 0.82).map((v) => v * (0.9 + 0.1 * f.I)), a), 0);
+      r.quad(this.tex, "alpha", cx, cy, w, h, rot, [lit * a, lit * a, lit * a, a], 0);
       return;
     }
     // 霓虹灯：顺着轮廓两道灯管（外面那道轮廓光的颜色、粗，里面那道副色、细），底鼓那下往白里烧，不铺大片的光
     const [oc, og, ic, ig] = this.neon, ew = w * this.growX, eh = h * this.growY, k = 0.8 + 0.2 * f.I, hot = Math.min(1.5, 0.6 * p + f.surge), cb = pc(f, "b");
-    r.quad(og, "add", cx, cy, ew, eh, rot, add(col, 0.45 * k * (1 + 0.3 * hot)), 0.5);
-    r.quad(oc, "add", cx, cy, ew, eh, rot, add(mixc(col, WHITE, 0.55 + 0.3 * Math.min(1, hot)), k * (1 + 0.25 * hot)), 0.6);
-    r.quad(ig, "add", cx, cy, ew, eh, rot, add(cb, 0.3 * k * (1 + 0.3 * hot)), 0.5);
-    r.quad(ic, "add", cx, cy, ew, eh, rot, add(mixc(cb, WHITE, 0.45), 0.8 * k * (1 + 0.2 * hot)), 0.6);
+    r.quad(og, "add", cx, cy, ew, eh, rot, add(col, 0.45 * k * (1 + 0.3 * hot) * a), 0.5);
+    r.quad(oc, "add", cx, cy, ew, eh, rot, add(mixc(col, WHITE, 0.55 + 0.3 * Math.min(1, hot)), k * (1 + 0.25 * hot) * a), 0.6);
+    r.quad(ig, "add", cx, cy, ew, eh, rot, add(cb, 0.3 * k * (1 + 0.3 * hot) * a), 0.5);
+    r.quad(ic, "add", cx, cy, ew, eh, rot, add(mixc(cb, WHITE, 0.45), 0.8 * k * (1 + 0.2 * hot) * a), 0.6);
     const lit = 0.6 + 0.4 * f.I;   // 图本身是一大片，不跟底鼓变亮（劲在灯管上）
-    r.quad(this.tex, "alpha", cx, cy, w, h, rot, [lit, lit, lit, 1], 0);
+    r.quad(this.tex, "alpha", cx, cy, w, h, rot, [lit * a, lit * a, lit * a, a], 0);
   }
 }
 
