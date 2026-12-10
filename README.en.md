@@ -2,7 +2,7 @@
 
 [中文说明](README.md)
 
-A stem-driven music visualizer. The Chinese name, 声声入画, means "every sound goes into the picture". Turn the stems of a song into one moving picture. Each stem drives one thing in the scene: the kick pumps the ring in the middle, the bass runs along the floor, the melody falls as stars, guitars strike as lightning. Lyrics and your own image and video blocks go on top, and the result is exported frame by frame as 1080p video. Everything on screen is drawn by code from the audio. No generative AI is involved.
+A stem-driven music visualizer. The Chinese name, 声声入画, means "every sound goes into the picture". Turn the stems of a song into one moving picture. Each stem drives one thing in the scene: the kick pumps the ring in the middle, the bass runs along the floor, the melody falls as stars, guitars strike as lightning. Lyrics and your own image and video blocks go on top, and the result is exported frame by frame as 1080p video. Everything on screen is computed frame by frame by code from the audio; none of it is an image made by generative AI.
 
 The interface is in Chinese only for now. The button names below are quoted as they appear on screen.
 
@@ -12,7 +12,7 @@ The interface is in Chinese only for now. The button names below are quoted as t
 
 Needs Windows 10 or 11 (64-bit) with Edge or Chrome installed (Edge ships with Windows). The editor opens in an app window of that browser, and exports are rendered by a hidden, muted instance of it.
 
-1. Download `Stemscape_Windows_<date>.zip` from Releases and extract the whole folder. (The "Source code" archives and the `ffmpeg-…-source` file next to it are source code; you do not need them to use the program.)
+1. Download `Stemscape_Windows_<version>.zip` from Releases and extract the whole folder. (The "Source code" archives and the `ffmpeg-…-source` file next to it are source code; you do not need them to use the program.)
 2. Double-click `声声入画.exe`. Python, numpy and ffmpeg are bundled; there is nothing else to install.
 3. To see what it does first, click 「先看个示例：《铃儿响叮当》」 on the home page. A few seconds later a finished demo opens (Jingle Bells, the picture above): eight synthesized stems, a score, lyrics and a ready-made scene that you can play, change and export.
 4. For your own song, click 「＋ 新建一首」 (new song) and follow the three steps: the full mix, the stems, the lyrics. Then add effects one at a time on the 「跟着搭」 page, or all at once with 「全部照建议加上」, and export with 「出视频」.

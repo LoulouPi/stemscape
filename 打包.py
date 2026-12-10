@@ -3,8 +3,9 @@
 
     python 打包.py                              -> 发行\\声声入画\\声声入画.exe (+ app\\, runtime\\)
     python 打包.py --ffmpeg D:\\x\\ffmpeg.exe     which ffmpeg travels with it (default: ffmpeg\\ffmpeg.exe here, then PATH)
-    python 打包.py --zip                        also 发行\\Stemscape_Windows_<date>.zip, the thing to hand out
-                                                (a plain-letters name: a release page changes any other character in a file name)
+    python 打包.py --zip --tag v1.0.1           also 发行\\Stemscape_Windows_v1.0.1.zip, the thing to hand out
+                                                (a plain-letters name: a release page changes any other character in a
+                                                file name; without --tag the name carries the UTC date)
 
 Run it with a Python from python.org that has numpy and Pillow (a venv made from one will do): that Python is the
 one that travels with the program.
@@ -26,12 +27,17 @@ Not one exe made by PyInstaller, on purpose: Windows Defender now and then takes
 removes it together with the shortcuts that point at it, and its "controlled folder access" blocks it the moment
 it shows a file dialog. Here the process that does the work is python.org's own pythonw.exe, which both know.
 
+What goes out carries one time, in UTC, whatever the clock and time zone of the machine it is built on: 版本.txt, and
+the time of every file inside the zip and inside the library zip. It is the moment of the build, or SOURCE_DATE_EPOCH
+when that is set (the usual way to build a release again just as it was).
+
 Nothing is deleted here: the build before this one is moved aside to 发行\\旧_<time>; throw those away yourself.
 """
 import argparse
 import glob
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -48,6 +54,36 @@ LIB_SKIP = {"site-packages", "test", "idlelib", "turtledemo", "ensurepip", "venv
 PROGRAM = ["server.py", "analyze.py", "midi.py", "lyrics.py"]
 DEMO = ["造示例.py", "铃儿响叮当.py"]      # from 示例\: the demo song (铃儿响叮当.py borrows its instruments from 造示例.py)
 LEGAL = ["LICENSE", "第三方许可.md"]      # beside 声声入画.exe
+# the one time everything that goes out carries, in UTC (see the top of this file)
+STAMP = time.gmtime(int(os.environ.get("SOURCE_DATE_EPOCH") or time.time()))
+
+
+class LibZip(zipfile.PyZipFile):
+    """Python's library, compiled: every file in it with the build's one time instead of this machine's clock."""
+
+    def write(self, filename, arcname=None, compress_type=None, compresslevel=None):
+        zi = zipfile.ZipInfo.from_file(filename, arcname)
+        zi.date_time, zi.compress_type = STAMP[:6], self.compression
+        with open(filename, "rb") as f:
+            self.writestr(zi, f.read())
+
+
+def pack_zip(folder, to):
+    """The folder as one zip, folders and files alike with the build's one time instead of this machine's clock."""
+    top = os.path.dirname(folder)
+    with zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED) as z:
+        for d, ds, fs in os.walk(folder):
+            ds.sort()
+            for p in [d] + [os.path.join(d, f) for f in sorted(fs)]:
+                zi = zipfile.ZipInfo.from_file(p, os.path.relpath(p, top))
+                zi.date_time = STAMP[:6]
+                if zi.is_dir():
+                    z.writestr(zi, b"")
+                else:
+                    zi.compress_type = zipfile.ZIP_DEFLATED
+                    with open(p, "rb") as f:
+                        z.writestr(zi, f.read())
+    return to
 
 
 def find_ffmpeg(given):
@@ -99,7 +135,7 @@ def runtime(dst):
     for n in ("tcl8", "tcl8.6", "tk8.6"):
         shutil.copytree(os.path.join(base, "tcl", n), os.path.join(dst, "tcl", n), ignore=shutil.ignore_patterns("demos"))
     lib = os.path.join(base, "Lib")
-    with zipfile.PyZipFile(os.path.join(dst, f"python{VER}.zip"), "w", zipfile.ZIP_DEFLATED) as z:      # compiled, no sources
+    with LibZip(os.path.join(dst, f"python{VER}.zip"), "w", zipfile.ZIP_DEFLATED) as z:      # compiled, no sources
         for n in sorted(os.listdir(lib)):
             p = os.path.join(lib, n)
             if n in LIB_SKIP:
@@ -166,7 +202,7 @@ def program(dst, ffmpeg):
             print(f"  注意：{os.path.dirname(ffmpeg)} 里没有 ffmpeg 的 {names[0]}，发出去之前自己补上它的许可和源码在哪", flush=True)
     r = subprocess.run(["git", "-C", HERE, "log", "-1", "--format=%h"], capture_output=True, text=True)
     with open(os.path.join(dst, "版本.txt"), "w", encoding="utf-8") as f:       # which build this is: a newer one takes over from an older one still running
-        f.write(time.strftime("%Y%m%d_%H%M%S") + (" " + r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "") + "\n")
+        f.write(time.strftime("%Y%m%d_%H%M%S", STAMP) + (" " + r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "") + "\n")
 
 
 def check(built):
@@ -202,7 +238,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ffmpeg")
     ap.add_argument("--zip", action="store_true")
+    ap.add_argument("--tag", help="with --zip: the version that goes into the zip's name, like v1.0.1")
     a = ap.parse_args()
+    if a.tag and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", a.tag):
+        raise SystemExit("--tag 只能是英文字母、数字和 . + -（发行页会把别的字符换掉），比如 v1.0.1。")
     ffmpeg = find_ffmpeg(a.ffmpeg)
     final = os.path.join(OUT, NAME)
     if in_use(final):
@@ -229,8 +268,13 @@ def main():
     print(f"打好了：{os.path.join(final, NAME + '.exe')}", flush=True)
     print(f"  整夹 {size_mb(final):.0f} MB，其中 ffmpeg {os.path.getsize(ffmpeg) / 1e6:.0f} MB（{ffmpeg}），用了 {time.time() - t:.0f} 秒", flush=True)
     if a.zip:
-        z = shutil.make_archive(os.path.join(OUT, "Stemscape_Windows_" + time.strftime("%Y%m%d")), "zip", OUT, NAME)
-        print(f"  压好了：{z}（{os.path.getsize(z) / 1e6:.0f} MB）", flush=True)
+        z = os.path.join(OUT, "Stemscape_Windows_" + (a.tag or time.strftime("%Y%m%d", STAMP)) + ".zip")
+        if os.path.exists(z):
+            old = os.path.join(OUT, "旧_" + time.strftime("%Y%m%d_%H%M%S") + "_" + os.path.basename(z))
+            os.rename(z, old)
+            print(f"  同名的上一个压缩包挪到 {old}（不要了自己删）", flush=True)
+        pack_zip(final, z)
+        print(f"  压好了：{z}（{os.path.getsize(z) / 1e6:.0f} MB），里面的时间都是 {time.strftime('%Y-%m-%d %H:%M:%S', STAMP)} UTC", flush=True)
 
 
 if __name__ == "__main__":
