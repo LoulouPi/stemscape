@@ -50,6 +50,10 @@ A song can also change looks part-way, so one look does not wear thin: each sect
 
 A section can also change styles ("Style" in the section table, `sections[i].style`): from that section on, every effect of a kind is drawn in the style picked for it, for example `{"sky": "aurora", "ring": "halo"}`, until the next section that picks one for that kind; `"own"` goes back to each effect's own style. A style change rides the section's wipe just like a look change does, and leaves the finish, the screen pump and the colour fade alone.
 
+## Crayon effects
+
+The "Crayon" group in the "+ Add" panel is drawn entirely in code with a hand-drawn crayon feel (rough outlines, a faint weave), and works in both looks: backdrop, rays, halftone, paper texture, string of lights, snow, party popper, confetti, hopping stars, hand-drawn burst, torch, eyes in the dark, big shadow. The backdrop needs a picture of yours; the rest show up as soon as you add them, already placed, coloured from your palette and set to a fitting stem. Move and size them with the sliders on the right; ↺ next to a slider goes back to how it was when you added it. The torch, the burst and the shadow also have a box you can drag on the picture. The party popper and the confetti can follow a stem or "Start of each section" (`"track": "@sections"` in the project file).
+
 ## Privacy
 
 - The program never connects to the internet. Its local server listens on `127.0.0.1` only and refuses requests from any page that is not its own.

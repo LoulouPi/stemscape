@@ -61,7 +61,7 @@ def build_id():
 
 
 BUILD = build_id()
-PATH_KEYS = {"file", "src", "audio", "lyrics"}
+PATH_KEYS = {"file", "src", "audio", "lyrics", "blinkSrc"}   # blinkSrc：人物块姿势的闭眼图
 AUDIO_EXT = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".aif", ".aiff")
 LYRIC_EXT = (".lrc", ".srt", ".vtt", ".ass", ".ssa", ".txt")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -69,6 +69,18 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # person's extensions, bookmarks and passwords into it; an extension so installed then opens a window of its own.
 PRIVATE = ["--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
            "--disable-features=msImplicitSignin"]
+# With two graphics cards Windows picks the browser's, and plugging a screen in can change its mind to the small one
+# inside the processor: slower, and grain and cuts come out in another pattern than the fast card draws. This asks for
+# the fast one always. With a single card Chromium (gpu_init.cc) takes that one before it ever looks at this.
+FAST_GPU = ["--force_high_performance_gpu"]
+
+
+def browser_env():
+    """The environment for that browser. Windows marks a small unsigned program such as our launcher with
+    __COMPAT_LAYER and everything it starts inherits the mark; an Edge that sees it (159.0.4402.72 on) starts itself
+    a second time and leaves, so the process we hold on to is not the browser: its window cannot be found again, and
+    the window counts as closed as soon as the page is out of touch for a moment. Without the mark it stays."""
+    return {k: v for k, v in os.environ.items() if k.upper() != "__COMPAT_LAYER"}
 
 
 class State:
@@ -80,6 +92,7 @@ class State:
     backed_up = False
     ffmpeg = None
     export_args = None  # --export / --shots job
+    begun = False       # --export: this run has started writing the film
     done = threading.Event()
     result = {}
     seen = 0.0          # last time the render page sent anything (request or frame): a stall watchdog for --export / --shots
@@ -181,7 +194,11 @@ def dump_project(p):
         if isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
             lines.append(f"  {kk}: [")
             for j, x in enumerate(v):
-                lines.append("    " + json.dumps(x, ensure_ascii=False) + ("," if j < len(v) - 1 else ""))
+                # 里面又套着一串对象的（人物块的姿势表、时间表）分行缩进写，手改得动；别的照旧一行一个
+                deep = any((isinstance(y, list) and y and all(isinstance(z, dict) for z in y))
+                           or (isinstance(y, dict) and y and all(isinstance(z, dict) for z in y.values())) for y in x.values())
+                s = json.dumps(x, ensure_ascii=False, indent=2).replace("\n", "\n    ") if deep else json.dumps(x, ensure_ascii=False)
+                lines.append("    " + s + ("," if j < len(v) - 1 else ""))
             lines.append("  ]" + comma)
         else:
             lines.append(f"  {kk}: {json.dumps(v, ensure_ascii=False)}{comma}")
@@ -1130,11 +1147,15 @@ def start_ffmpeg(a):
     w, h, fps = a["w"], a["h"], a["fps"]
     t0, t1 = a["from"], a["to"]
     audio = asset_path(State.project["audio"])
+    # a project may end before its song does ("end": seconds): the sound fades over the last "endFade" seconds of the
+    # film. A stretch that stops anywhere else is cut as it is
+    end, fade = State.project.get("end"), State.project.get("endFade") or 0
+    out_ = f",afade=t=out:st={t1 - t0 - fade:.4f}:d={fade}" if end and fade > 0 and abs(t1 - end) < 1.5 / fps else ""
     if lead_is_quiet(audio, t0):
-        hold, af, lead = 0, f"aresample=48000,atrim=start_sample={AAC_DELAY}", f"first {AAC_DELAY} samples cut"
+        hold, af, lead = 0, f"aresample=48000{out_},atrim=start_sample={AAC_DELAY}", f"first {AAC_DELAY} samples cut"
     else:
         hold, delay = lead_hold(fps)
-        af, lead = f"aresample=48000,adelay={delay}S:all=1", f"hold first frame +{hold}"
+        af, lead = f"aresample=48000{out_},adelay={delay}S:all=1", f"hold first frame +{hold}"
     # the sound starts AAC_DELAY samples in, where it plays in the film: the encoder's samples then sit at 0 and not
     # before it, and -shortest ends the picture where the sound really ends, as it did with an edit list
     af += f",asetpts=PTS-STARTPTS+{AAC_DELAY}/SR/TB"
@@ -1147,10 +1168,24 @@ def start_ffmpeg(a):
            "-af", af,
            "-c:v", "libx264", "-preset", "slow", "-crf", "17",
            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
-           "-c:a", "aac", "-b:a", "320k", "-ar", "48000", "-shortest",
+           # never mid/side stereo: ffmpeg 9.1, left to choose, spoils what is wide in the sound (left minus right);
+           # 9.0 does not need this, and is fine with it
+           "-c:a", "aac", "-aac_ms", "0", "-b:a", "320k", "-ar", "48000", "-shortest",
            "-movflags", "+faststart+negative_cts_offsets", "-use_editlist", "0", "-f", "mp4", out]
     log(f"export {w}x{h}@{fps} {t0:.2f}-{t1:.2f}s, {lead} -> {out}")
     State.ffmpeg = subprocess.Popen(cmd, stdin=subprocess.PIPE, creationflags=NO_WINDOW)
+    State.begun = True
+
+
+def set_half_aside():
+    """An export that failed on the way leaves half a film that plays like a whole one: say so in its name."""
+    if State.ffmpeg and State.ffmpeg.poll() is None:
+        finish_ffmpeg()
+    out = State.export_args["out"]
+    half = os.path.splitext(out)[0] + ".未完成.mp4"
+    if not out.endswith(".未完成.mp4") and os.path.isfile(out):
+        os.replace(out, half)
+        log(f"what there is of it: {half}")
 
 
 def finish_ffmpeg():
@@ -1225,8 +1260,8 @@ def app_window(url, devtools=None):
     prof = os.path.join(LOCAL, "窗口")
     os.makedirs(prof, exist_ok=True)
     return subprocess.Popen([find_browser(), f"--app={url}", f"--user-data-dir={prof}", "--window-size=1680,1000",
-                             "--disable-background-mode"] + PRIVATE
-                            + ([f"--remote-debugging-port={devtools}"] if devtools else []))
+                             "--disable-background-mode"] + PRIVATE + FAST_GPU
+                            + ([f"--remote-debugging-port={devtools}"] if devtools else []), env=browser_env())
 
 
 def front(pid):
@@ -1288,16 +1323,56 @@ def setup_output():
     sys.stderr = sys.stderr or f
 
 
-def kill_tree(proc):
-    # the browser starts GPU / renderer children; ending only the main process can leave them running
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, creationflags=NO_WINDOW)
-    else:
-        proc.kill()
-    try:
-        proc.wait(10)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+class Leash:
+    """The headless browser and everything it starts, ended together. The msedge.exe we launch may only start the real
+    browser and leave (Edge 159.0.4402.72 does): ending our process and its children then finds nobody, and the real one
+    stays, holding a gigabyte of graphics memory per run until WebGL loses its device. On Windows the process goes into
+    a job object before it runs a single instruction, whatever it starts lands in the same job, and ending the job ends
+    them all (so does this program going away)."""
+
+    def __init__(self, cmd):
+        self.job = None
+        if os.name != "nt":
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=browser_env())
+            return
+        import ctypes
+        from ctypes import wintypes as w
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("a", w.LARGE_INTEGER), ("b", w.LARGE_INTEGER), ("LimitFlags", w.DWORD), ("c", ctypes.c_size_t), ("d", ctypes.c_size_t),
+                        ("e", w.DWORD), ("f", ctypes.c_size_t), ("g", w.DWORD), ("h", w.DWORD)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("basic", Basic), ("io", ctypes.c_ulonglong * 6), ("m", ctypes.c_size_t * 4)]
+
+        k = self.k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = w.HANDLE
+        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, w.LPCWSTR]
+        k.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+        k.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+        k.TerminateJobObject.argtypes = [w.HANDLE, w.UINT]
+        k.CloseHandle.argtypes = [w.HANDLE]
+        info = Extended()
+        info.basic.LimitFlags = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        self.job = k.CreateJobObjectW(None, None)
+        k.SetInformationJobObject(self.job, 9, ctypes.byref(info), ctypes.sizeof(info))
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=browser_env(),
+                                     creationflags=0x4)     # CREATE_SUSPENDED
+        h = int(self.proc._handle)
+        k.AssignProcessToJobObject(self.job, h)
+        ctypes.WinDLL("ntdll").NtResumeProcess(w.HANDLE(h))
+
+    def end(self):
+        if self.job:
+            self.k.TerminateJobObject(self.job, 1)
+            self.k.CloseHandle(self.job)
+            self.job = None
+        else:
+            self.proc.kill()
+        try:
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
 
 
 # Now and then the headless browser never gets going, or stops drawing halfway, and says nothing: if the page has
@@ -1309,19 +1384,19 @@ def run_headless(port, timeout, stall=120, tries=3):
         State.seen = time.time()
         stuck = False
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as prof:
-            cmd = [find_browser(), "--headless=new", "--mute-audio"] + PRIVATE + [
+            cmd = [find_browser(), "--headless=new", "--mute-audio"] + PRIVATE + FAST_GPU + [
                    "--ignore-gpu-blocklist", "--use-angle=d3d11", "--enable-gpu-rasterization",
                    "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling",
                    "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
                    "--window-size=1920,1080", f"--user-data-dir={prof}", f"http://127.0.0.1:{port}/"]
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            browser = Leash(cmd)
             while not State.done.wait(1):
                 if time.time() > end:
                     break
                 if time.time() - State.seen > stall:
                     stuck = True
                     break
-            kill_tree(proc)
+            browser.end()
             time.sleep(1)
         if State.done.is_set():
             return True
@@ -1454,8 +1529,11 @@ def main():
     t0 = time.time()
     ok = run_headless(port, a.timeout, a.stall)
     httpd.shutdown()
+    good = ok and State.result.get("rc", 0) == 0 and not State.result.get("error")
+    if a.export and not good and State.begun:
+        set_half_aside()
     print(f"{'done' if ok else 'TIMEOUT'} in {time.time() - t0:.0f}s", State.result, flush=True)
-    sys.exit(0 if ok and State.result.get("rc", 0) == 0 and not State.result.get("error") else 1)
+    sys.exit(0 if good else 1)
 
 
 if __name__ == "__main__":

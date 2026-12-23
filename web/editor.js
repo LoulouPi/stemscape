@@ -4,13 +4,15 @@
 // so the picture updates while you drag a slider. "存" writes the project file.
 import { Scene, STYLE_KINDS, loadFonts, loadAssets, loadImage, loadVideo } from "./scene.js";
 import { EFFECTS, CAMERA, POST, PUMP, COLOR_SLOTS, PALETTE_KEYS, GUIDE, ROLE_NAMES, LOOKS, SHOT_NAMES, WIPE_NAMES, trackParams, mainTrackKey } from "./schema.js";
-import { $, sleep, clamp, fmt, rgb, base, r3, h, selectEl, api, report, toast, upload, dropZone, partInfo, matchPart, bestPart, GM_DRUMS, bandRoles, bandWhat, trackAudio, alignNews } from "./ui.js";
+import { $, sleep, clamp, fmt, rgb, rgbHex, base, r3, h, selectEl, api, report, toast, upload, dropZone, partInfo, matchPart, bestPart, GM_DRUMS, bandRoles, bandWhat, trackAudio, alignNews } from "./ui.js";
 import { runWizard } from "./wizard.js";
 import { themeButton, langButton, openPicker, firstTime, trackColors, cssVar, icon } from "./theme.js";
 // 界面的字过翻译（web/i18n.js）。这份里 t 是到处用的局部变量（时刻、分轨、任务），翻译叫 T
 import { t as T, tNodes, LANG } from "./i18n.js";
 import { openFxPicker, styleParam, styleName } from "./picker.js";
 import { fxIcon } from "./icons.js";
+import { CUTS } from "./features.js";
+import { CRAYON, FITS, starter, firstSight } from "./starters.js";
 import { autoSections, morePalettes } from "./sections.js";
 
 window.addEventListener("error", (e) => report("editor error: " + e.message + " @" + e.filename + ":" + e.lineno));
@@ -29,7 +31,7 @@ const audio = () => $("#audio");
 const W = () => S.scene.W, H = () => S.scene.H;
 const defOf = (type, key) => { const p = (EFFECTS[type]?.params || []).find((q) => q.key === key); return p ? p.def : undefined; };
 const val = (c, key) => c[key] ?? defOf(c.type, key);
-const lyrJSON = () => JSON.stringify(S.lyrics.map(({ t, text, sub }) => ({ t, text, sub })));
+const lyrJSON = (L = S.lyrics) => JSON.stringify(L.map(({ t, text, sub }) => ({ t, text, sub })));
 const assetName = (url) => { const m = /^\/a\/(\d+)$/.exec(url || ""); return m ? base(S.names[+m[1]]) : base(url); };
 
 // ---------------------------------------------------------------- history
@@ -45,12 +47,13 @@ function commit() {
 }
 async function restore(s) {
   const o = JSON.parse(s);
-  S.P = o.P; S.lyrics = o.L;
-  S.scene.P = S.P;
+  S.P = o.P;
+  if (lyrJSON(o.L) !== lyrJSON()) S.lyrics = o.L;
   await loadAssets(S.P, S.scene.assets);
-  S.scene.setLyrics(S.lyrics);
-  S.scene.applyGlobals();
-  S.scene.rebuildAll();
+  if (S.P !== o.P) return;   // 等图的工夫又撤了一步：画面由后来的那步换
+  const lyr = S.scene.ctx.lyrics !== S.lyrics;
+  if (lyr) S.scene.setLyrics(S.lyrics);
+  S.scene.swap(S.P, lyr);
   if (S.sel && !S.P.elements[S.sel.i]) S.sel = null;
   S.secSel = S.secHover = null;
   refreshAll();
@@ -96,6 +99,7 @@ async function boot() {
   S.lyrics = assets.lyrics || [];
   S.savedLyrics = lyrJSON();
   S.scene = new Scene(P, features, assets, $("#view"), (m) => { report(m); toast(m, "err"); });
+  S.scene.paced = true;   // 几百样的长项目：先画出来，差的一帧补几样
   window.scene = S.scene;
   document.title = `${P.title || base(S.projPath)} · ${T("声声入画")}`;
   $("#ptitle").textContent = P.title || base(S.projPath);
@@ -126,7 +130,8 @@ function loop() {
     S.scene.view = lookView();
     S.scene.render(t);
     S.drawn = true;
-    S.redraw = false;
+    S.redraw = S.scene.busy;   // 还有没备好的：停着也接着画，备好一样补一样
+    wait();
     drawTimeline(t);
     if (S.sel && S.tab === "fx") placeOverlay();   // 选中框跟着这一帧的镜头
     $("#time").textContent = `${fmt(t)} / ${fmt(S.scene.duration)}`;
@@ -138,6 +143,13 @@ function loop() {
   pulse(a, t);
   syncSolo();
   requestAnimationFrame(loop);
+}
+// 画面角上那句：这一刻还差几样没画好。贴图没烘成的当场说，出片时同一处会停下
+function wait() {
+  const n = S.scene.lack, w = $("#wait"), r = S.scene.r;
+  if (n) w.textContent = T("正在画，还差 {n} 样", { n });
+  w.classList.toggle("on", n > 0);
+  if (r.bakeError) { report(r.bakeError); toast(T("有贴图没画出来：{e}", { e: r.bakeError }), "err"); r.bakeError = ""; }
 }
 // 放歌时界面跟着歌动：每条分轨卡左边那道色条照这条轨此刻多响亮起来，播放钮和背景光团跟着整首的低频（鼓、贝斯）胀
 function pulse(a, t) {
@@ -550,9 +562,12 @@ function pinTrack(name) {
   if (S.tab === "fx") renderPane();
 }
 
-const RANK = { sky: 0, lightning: 1, glints: 1, floor: 2, beams: 3, stars: 4, ring: 5, beep: 6, sparks: 7, impact: 8, glitch: 8, panel: 9, image: 9, lyrics: 10, title: 10 };   // 歌词、歌名卡排在最后：盖在最上面，转场时不被切
+// 新加的一样排在第几层（数大的盖住数小的）。歌词、歌名卡差不多排在最后：盖在最上面，转场时不被切；只有纸纹盖着它们。
+// 蜡笔那一组：铺底的三样盖住天空、地面，垫在别的底下；手电筒、眼睛盖住整个画面，只留歌词；拉炮在图片块、视频块前面，炮筒才露得出来
+const RANK = { sky: 0, lightning: 1, glints: 1, floor: 2, backdrop: 2.2, crayonbg: 2.4, halftone: 2.6, beams: 3, stars: 4, crayonburst: 4.5, ring: 5, bigshadow: 5.5, beep: 6, snow: 6.4, garland: 6.6, starpop: 6.8,
+  sparks: 7, confetti: 7.6, impact: 8, glitch: 8, panel: 9, image: 9, popper: 9.2, torch: 9.4, eyes: 9.6, lyrics: 10, title: 10, paper: 11 };
 function addElement(type, track, opts = {}) {
-  const c = { type, ...(opts.cfg || {}) };
+  const c = { type, ...(opts.cfg || (CRAYON.includes(type) ? suggestCfg(type, track) : {})) };
   const k = mainTrackKey(type);
   if (track && k && c[k] == null) c[k] = trackParams(type)[0].kind === "tracks" ? [track] : track;
   if (type === "panel" && c.label == null) c.label = T("我弹琴");
@@ -565,14 +580,30 @@ function addElement(type, track, opts = {}) {
   commit();
   renderTracks();
   if (opts.stay) { renderPane(); S.redraw = true; } else select(at);
+  if (CRAYON.includes(type)) showFirst(at);
   return at;
 }
+// 加上的那一刻播放头停在它还没出来的地方：跳到看得见的那一下（正在放的不动）
+function showFirst(i) {
+  const c = S.P.elements[i], inst = S.scene.elements[i];
+  if (!audio().paused || !inst) return;
+  const at = firstSight(c.type, c, audio().currentTime, (inst.shots || inst.bursts || []).map((b) => b.t));
+  if (at != null) seek(at);
+}
 function fxMenuItems(track) {
-  return Object.entries(EFFECTS).filter(([type]) => !track || mainTrackKey(type)).map(([type, E]) => ({ label: E.name, desc: E.desc, on: () => addElement(type, track) }));
+  return Object.entries(EFFECTS).filter(([type, E]) => E.pick !== false && (!track || mainTrackKey(type))).map(([type, E]) => ({ label: E.name, desc: E.desc, on: () => addElement(type, track) }));
 }
 function addFxMenu(e, track) { e.stopPropagation(); fxPicker(track); }
-// 挑效果的面板（picker.js）要的东西：照「跟着搭」的规矩猜跟哪几条分轨、预览垫在底下的天空和圈、加进去
+// 挑效果的面板（picker.js）要的东西：照「跟着搭」的规矩猜跟哪几条分轨、预览垫在底下的天空和圈、加进去。
+// 蜡笔那一组：默认摆法整个写进项目（starters.js），从一条分轨的「+」来的跟那条轨
 function suggestCfg(type, track) {
+  if (CRAYON.includes(type)) {
+    const cfg = starter(type, { t: audio().currentTime, cuts: S.scene.sections.map((s) => s.t), duration: S.scene.duration, find: (roles) => candidates(roles)[0] || "", pop: S.scene.hitOf({}) > 0 });
+    const p = track && fitParam(type, track);
+    if (p) cfg[p.key] = track;
+    for (const k of Object.keys(cfg)) if (cfg[k] === "") delete cfg[k];
+    return cfg;
+  }
   const it = GUIDE.flatMap((s) => s.items || []).find((x) => x.type === type);
   let cfg = {};
   if (it) {
@@ -588,8 +619,8 @@ function suggestCfg(type, track) {
 function fitParam(type, track, strict = false) {
   const it = GUIDE.flatMap((s) => s.items || []).find((x) => x.type === type);
   const t = S.P.tracks.find((x) => x.name === track), roles = t ? rolesOf(t) : [];
-  const keys = trackParams(type);
-  const fit = it && keys.find((q) => (it.slots[q.key] || []).some((r) => roles.includes(r)));
+  const keys = trackParams(type), slots = it ? it.slots : FITS[type] ? { track: FITS[type] } : null;
+  const fit = slots && keys.find((q) => (slots[q.key] || []).some((r) => roles.includes(r)));
   return strict ? fit || null : fit || keys[0] || null;
 }
 function busiestTrack() {
@@ -606,18 +637,19 @@ function backdropFor(type) {
   if (type === "glitch") out.push(own("floor"));
   // 霓虹灯：圈、落星、光柱在地面上有倒影，要有地面才画。这首歌有地面的就垫上它，卡上是加进去以后的样子（漫画块照旧不垫）
   else if (["ring", "stars", "beams"].includes(type) && first("floor") && !(S.scene.hitOf({}) > 0)) out.push(own("floor"));
-  if (["sparks", "impact", "glitch"].includes(type)) out.push(own("ring"));
+  if (["paper", "torch"].includes(type)) out.push(own("floor"));                   // 盖在别的东西上面的，底下得有东西
+  if (["sparks", "impact", "glitch", "paper", "torch"].includes(type)) out.push(own("ring"));
   return out;
 }
 function fxPicker(track, first) {
   if (!S.scene || !S.featJSON) return;
   openFxPicker({
     P: S.P, features: S.featJSON, assets: S.scene.assets, lyrics: S.lyrics, key: S.projPath, track, first,
-    imageSrc: (S.P.elements.find((c) => c.type === "image" && c.src) || {}).src,
+    imageSrc: (S.P.elements.find((c) => c.type === "image" && c.src) || {}).src, sceneSrc: (S.P.elements.find((c) => c.type === "backdrop" && c.src) || {}).src,
     suggest: (type) => suggestCfg(type, track), standIn: () => track || busiestTrack(), backdrop: backdropFor,
     suits: (type) => !!(track && fitParam(type, track, true)),
     count: (type) => S.P.elements.filter((c) => c.type === type).length, colorOf,
-    onAdd: (type, cfg) => { addElement(type, null, { cfg }); toast(T("加上了「{name}」，右边能接着调", { name: EFFECTS[type].name + (cfg.style ? " · " + styleName({ type, ...cfg }) : "") }), "ok"); },
+    onAdd: (type, cfg) => { addElement(type, null, { cfg }); toast(type === "backdrop" && !cfg.src ? T("加上了「{name}」：先在右边挑一张图，画面上才有东西", { name: EFFECTS[type].name }) : T("加上了「{name}」，右边能接着调", { name: EFFECTS[type].name + (cfg.style ? " · " + styleName({ type, ...cfg }) : "") }), "ok"); },
   });
 }
 
@@ -737,13 +769,17 @@ function renderFx(pane) {
   insp.append(h("h3", {}, E.name), h("p", { class: "desc" }, E.desc));
   const onSet = (p) => (live) => {
     S.scene.rebuild(i); S.redraw = true; placeOverlay();
-    if (!live) { commit(); renderTracks(); if (["style", "track", "tracks", "color", "font", "image", "video", "area"].includes(p.kind)) renderPane(); }
+    if (!live) { commit(); renderTracks(); if (["style", "track", "tracks", "color", "paint", "corners", "bool", "font", "image", "video", "area"].includes(p.kind)) renderPane(); }
     else setDirty(true);
   };
   const look = c.style || styleParam(c.type)?.def;
-  const shown = E.params.filter((q) => !q.only || q.only.includes(look));   // 只对别的样子有用的不列
+  const shown = E.params.filter((q) => (!q.only || q.only.includes(look)) && (!q.show || q.show(c)));   // 只对别的样子有用的、这一块用不上的不列
+  if (c.type === "backdrop" && !c.src) insp.append(h("p", { class: "hint need" }, T("还没挑图，画面上先什么都不画。点「图」下面的「选…」挑一张，jpg、png 都行。")));
   const lookHit = LOOKS.find((l) => l[0] === S.P.look)?.[3].hit;            // 漫画块：没写打击感的照画风画 1
-  const opt = (p) => (p.key === "hit" && lookHit ? { def: S.scene.hitOf({}), tag: T("跟画风"), what: T("画风") } : undefined);
+  const home = CRAYON.includes(c.type) ? suggestCfg(c.type) : null;          // 蜡笔那一组：↺ 回到加上时的样子，不是引擎里没写时的值（几点到几点除外）
+  const opt = (p) => (p.key === "hit" && lookHit ? { def: S.scene.hitOf({}), tag: T("跟画风"), what: T("画风") }
+    : p.key === "zoom2" ? { def: c.zoom ?? 1, tag: T("跟开头"), what: T("开头那项") }
+    : home && home[p.key] != null && p.key !== "from" && p.key !== "to" ? { back: home[p.key] } : undefined);
   // 这一样自己的画风：这个样子两种都画得出才列；霓虹灯没有打击感可调，打击感只在漫画块时列
   const lookCtl = !NO_LOOK.has(c.type) && shown.some((q) => q.key === "hit") ? lookControl(c, onSet({ kind: "style" })) : null;
   if (lookCtl && !shown.some((q) => q.kind === "style" && !q.adv)) insp.append(lookCtl);
@@ -793,14 +829,33 @@ function ownLook(c) {
   const mine = c.hit > 0 ? "pop" : "neon";
   return mine === (S.P.look || "neon") ? null : LOOKS.find((l) => l[0] === mine)[1];
 }
+// 效果跟着的那条轨怎么叫：「每段开头」在项目里记的是 CUTS
+const trackName = (n) => (n === CUTS ? T("每段开头") : n);
 // 列表里的一行：图标、名字和样子、跟着哪几条轨（各带那条轨的颜色点）、行尾开关；能拖着换上下层，上移下移那几个钮照旧
+// 时间写在项目文件里的块（人物、背景图、拉炮、大字……）常常一样的有几十上百个：列表里报上几点到几点、用的哪几张图或写的什么字
+function whenOf(c) {
+  const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]), nums = (...a) => a.flat(2).filter((v) => typeof v === "number" && isFinite(v));
+  const span = (a, b) => (a == null ? "" : b != null && b > a ? `${fmt(a)}–${fmt(b)}` : `${fmt(a)}–`);
+  if (c.type === "figure") {
+    const on = list(c.cues).filter((q) => !q.hide), last = Math.max(...nums(on.map((q) => q.t)));
+    const out = list(c.cues).find((q) => q.hide && q.t > last), names = [...new Set(on.map((q) => q.pose).filter(Boolean))];
+    return [span(nums(on.map((q) => q.t))[0], out && out.t), names.join(" / ")];
+  }
+  const ts = nums(list(c.at), list(c.items).map((q) => [q.t, q.at]), list(c.pages).map((q) => q.t), list(c.keys).map((q) => q.t));
+  const ends = list(c.items).map((q) => q.to), a = c.from != null ? c.from : ts.length ? Math.min(...ts) : null;
+  const b = c.to > 0 ? c.to : ends.length && nums(ends).length === ends.length ? Math.max(...ends) : null;
+  const name = c.src ? assetName(c.src).replace(/\.[^.]+$/, "") : list(c.items).map((q) => q.text).filter(Boolean).join(" / ");
+  return [a === 0 && b == null ? "" : span(a, b), name];
+}
 function fxRow(i) {
   const c = S.P.elements[i], E = EFFECTS[c.type] || { name: c.type };
-  const tracks = [...new Set(trackParams(c.type).flatMap((p) => [].concat(c[p.key] || [])))];
+  const tps = trackParams(c.type), tracks = [...new Set(tps.flatMap((p) => [].concat(c[p.key] || [])))];
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   const mine = S.pin && tracks.includes(S.pin);
-  const what = tracks.length ? tracks.map((n) => h("span", { class: "tk" }, h("i", { style: `background:${colorOf(n)}` }), n))
-    : h("span", { class: "tk none" }, c.type === "image" || c.type === "panel" ? assetName(c.src) || T("还没放东西") : T("还没跟哪条轨"));
+  const what = tracks.length ? tracks.map((n) => h("span", { class: "tk" }, n === CUTS ? null : h("i", { style: `background:${colorOf(n)}` }), trackName(n)))
+    : [h("span", { class: "tk none" }, ["image", "panel", "backdrop"].includes(c.type) ? assetName(c.src) || T("还没放东西") : tps.length ? T("还没跟哪条轨") : T("整首都在"))];
+  const when = E.pick === false || CRAYON.includes(c.type) ? whenOf(c).filter(Boolean) : [];
+  if (when.length) what.splice(tracks.length ? what.length : 0, tracks.length ? 0 : 1, h("span", { class: "when", title: when.join("  ") }, when.join("  ")));
   const row = h("div", { class: "fx" + (S.sel && S.sel.i === i ? " sel" : "") + (c.off ? " off" : "") + (mine ? " mine" : ""), style: mine ? `--pc:${colorOf(S.pin)}` : null,
     draggable: "true", "data-i": String(i), onclick: () => select(i) },
     fxIcon(c.type),
@@ -873,6 +928,7 @@ function delEl(i) {
 
 // One setting row. obj[p.key] is the value; missing means the default. opt.def / opt.tag: a default that follows
 // something else (打击感 follows the project's 画风) and the word shown next to it while the value is not written.
+// opt.back: what ↺ writes, when going back is not the same as leaving it out.
 function control(p, obj, onSet, opt = {}) {
   const def = opt.def ?? p.def;
   const cur = () => obj[p.key] ?? def;
@@ -892,7 +948,7 @@ function control(p, obj, onSet, opt = {}) {
         h("button", { class: (cur() || p.def) === id ? "on" : "", title: ds || "", onclick: () => set(id === p.def ? undefined : id) }, nm, ds ? h("small", {}, ds) : null))));
       break;
     case "track":
-      wrap.append(label, selectEl([["", T("（不跟）")], ...S.P.tracks.map((t) => [t.name, t.name])], cur() || "", (v) => set(v || undefined)));
+      wrap.append(label, selectEl([["", T("（不跟）")], ...(p.cuts ? [[CUTS, trackName(CUTS)]] : []), ...S.P.tracks.map((t) => [t.name, t.name])], cur() || "", (v) => set(v || undefined)));
       break;
     case "tracks": {
       const list = [].concat(cur() || []);
@@ -915,7 +971,7 @@ function control(p, obj, onSet, opt = {}) {
       rng.addEventListener("input", () => { fill(); mine(true); box.value = show(+rng.value); set(+rng.value, true); });
       rng.addEventListener("change", () => set(+rng.value));
       box.addEventListener("change", () => { let v = +box.value; if (!isFinite(v)) return; if (p.kind === "int") v = Math.round(v); rng.value = v; fill(); mine(true); set(v); });
-      const rs = h("button", { class: "rs", title: opt.tag ? T("回到默认（{tag}：{v}）", { tag: opt.tag, v: def }) : T("回到默认（{v}）", { v: p.def }), onclick: () => { rng.value = def; fill(); box.value = show(def); mine(false); set(undefined); } }, "↺");
+      const rs = h("button", { class: "rs", title: opt.tag ? T("回到默认（{tag}：{v}）", { tag: opt.tag, v: def }) : T("回到默认（{v}）", { v: opt.back ?? p.def }), onclick: () => { const v = opt.back ?? def; rng.value = v; fill(); box.value = show(v); mine(false); set(opt.back); } }, "↺");
       wrap.append(...row(tag, box, rs), rng);
       break;
     }
@@ -923,6 +979,28 @@ function control(p, obj, onSet, opt = {}) {
       const pal = S.scene.palAt(audio().currentTime);
       wrap.append(label, h("div", { class: "sw" }, COLOR_SLOTS.map(([k, name]) =>
         h("button", { class: cur() === k ? "on" : "", title: T("这一段的{name}（每段换颜色时跟着换）", { name }), style: `background:${rgb(pal[k])}`, onclick: () => set(k) }, name))));
+      break;
+    }
+    case "paint": {   // 配色里的几格（每段换颜色时跟着换）、自己挑一个死的；写了 none 的头一格是空着
+      const pal = S.scene.palAt(audio().currentTime), v = cur() || "", own = v.startsWith("#");
+      const inp = h("input", { type: "color", value: own ? v : rgbHex(pal[v] || pal.a) });
+      inp.addEventListener("input", () => set(inp.value, true));
+      inp.addEventListener("change", () => set(inp.value));
+      wrap.append(label, h("div", { class: "sw paint" }, p.none ? h("button", { class: "none" + (v ? "" : " on"), title: p.none[1], onclick: () => set(undefined) }, p.none[0]) : null,
+        PALETTE_KEYS.map(([k, name]) => h("button", { class: (v === k ? "on" : "") + (0.3 * pal[k][0] + 0.6 * pal[k][1] + 0.1 * pal[k][2] < 0.3 ? " dk" : ""), title: T("这一段的{name}（每段换颜色时跟着换）", { name }), style: `background:${rgb(pal[k])}`, onclick: () => set(k) }, name)),
+        h("label", { class: "own" + (own ? " on" : ""), title: T("自己挑一个颜色，不跟配色换") }, inp, T("自己挑"))));
+      break;
+    }
+    case "corners": {
+      const on = new Set(String(cur() || "").split(",").map((x) => x.trim()).filter(Boolean));
+      const flip = (k) => { if (on.has(k)) on.delete(k); else on.add(k); if (on.size) set(["tl", "tr", "bl", "br"].filter((x) => on.has(x)).join(",")); };   // 至少留一个
+      wrap.append(...row(h("div", { class: "corners" }, [["tl", T("左上")], ["tr", T("右上")], ["bl", T("左下")], ["br", T("右下")]].map(([k, name]) =>
+        h("button", { class: k + (on.has(k) ? " on" : ""), title: name, "aria-label": name, "aria-pressed": on.has(k) ? "true" : "false", onclick: () => flip(k) })))));
+      break;
+    }
+    case "bool": {
+      const on = !!cur();
+      wrap.append(...row(h("button", { class: "switch" + (on ? " on" : ""), role: "switch", "aria-checked": on ? "true" : "false", "aria-label": p.label, onclick: () => set(on ? 0 : 1) }, h("i"))));
       break;
     }
     case "area": {   // 范围框：在画面上拖；这里只说框没框过，↺ 回到原来那一整片
@@ -1526,6 +1604,24 @@ const BOX = {
     set: (c, b) => { c.x0 = b.x / W(); c.x1 = (b.x + b.w) / W(); c.height = b.h / H(); },
   },
 };
+// 蜡笔那几样：拖起来跟圈、图片块一样，写进项目的是另外几项。手电筒的圈一直在来回照，框跟着它走，记的是来回的正中间
+const CRAYON_BOX = {
+  torch: (c, inst) => {
+    const [dx, dy] = inst && inst.wander ? inst.wander(S.scene.t ?? audio().currentTime) : [0, 0];
+    return { kind: "circle", keys: ["x", "y", "r"], B: {
+      get: (c) => { const r = val(c, "r") * H(); return { x: val(c, "x") * W() + dx * H() - r, y: (val(c, "y") + dy) * H() - r, w: 2 * r, h: 2 * r }; },
+      set: (c, b) => { c.x = (b.x + b.w / 2 - dx * H()) / W(); c.y = (b.y + b.h / 2) / H() - dy; c.r = b.w / 2 / H(); },
+    } };
+  },
+  burst: () => ({ kind: "circle", keys: ["x", "y", "size"], B: {
+    get: (c) => { const d = val(c, "size") * H(); return { x: val(c, "x") * W() - d / 2, y: val(c, "y") * H() - d / 2, w: d, h: d }; },
+    set: (c, b) => { c.x = (b.x + b.w / 2) / W(); c.y = (b.y + b.h / 2) / H(); c.size = b.w / H(); },
+  } }),
+  feet: () => ({ kind: "image", keys: ["x", "y", "h"], B: {
+    get: (c, inst) => { const hh = val(c, "h") * H(), w = hh * ((inst && inst.aspect) || 0.86); return { x: val(c, "x") * W() - w / 2, y: val(c, "y") * H() - hh, w, h: hh }; },
+    set: (c, b) => { c.h = b.h / H(); c.x = (b.x + b.w / 2) / W(); c.y = (b.y + b.h) / H(); },
+  } }),
+};
 function dragBox(b0, hd, dx, dy, kind, inst) {
   if (hd === "move") {
     if (kind === "hline" || kind === "text") return { ...b0, y: b0.y + dy };
@@ -1549,9 +1645,11 @@ function dragBox(b0, hd, dx, dy, kind, inst) {
 function selBox() {
   if (!S.sel || S.tab !== "fx") return null;
   const c = S.P.elements[S.sel.i];
-  const kind = c && !c.off && EFFECTS[c.type] && EFFECTS[c.type].box;
+  let kind = c && !c.off && EFFECTS[c.type] && EFFECTS[c.type].box;
+  if (typeof kind === "function") kind = kind(c);
   if (!kind) return null;
   const inst = S.scene.elements[S.sel.i];
+  if (CRAYON_BOX[kind]) return { c, inst, ...CRAYON_BOX[kind](c, inst) };
   if (inst && inst.place) return { c, kind, inst, ...panelBox(inst) };
   return { c, kind, B: BOX[kind], inst };
 }
@@ -1639,7 +1737,7 @@ async function save(analyzeToo = false) {
 }
 // 存的时候把画面上现在这一帧缩成 480×270 的 jpg，存在项目文件旁边（首页卡片上用）；刚打开还没画过就不存
 async function saveThumb() {
-  if (!S.scene || !S.drawn) return;
+  if (!S.scene || !S.drawn || S.scene.lack) return;   // 还差几样没画好的那一帧也不存
   try {
     const src = $("#view"), c = h("canvas", { width: 480, height: 270 }), g = c.getContext("2d");
     const k = Math.max(480 / src.width, 270 / src.height), w = src.width * k, hh = src.height * k;   // 铺满、多的裁掉

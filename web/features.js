@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Read-only access to what analyze.py measured: per-track loudness, onsets, notes.
 
+// 「跟着」那格里除了分轨还能挑「每段开头」：项目里写这个名字（分轨没有这么叫的），几点由 Scene 的分段给（ctx.cuts()）
+export const CUTS = "@sections";
+
 function decode(b64) {
   const s = atob(b64), a = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);

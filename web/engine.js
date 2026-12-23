@@ -12,14 +12,34 @@ void main() {
   v_uv = a_uv; v_col = a_col; v_glow = a_glow;
   gl_Position = vec4(p.x / u_size.x * 2.0 - 1.0, 1.0 - p.y / u_size.y * 2.0, 0.0, 1.0);
 }`;
+// 抖线（人物块的 boil）：u_boil = [挪几个贴图像素（0 关）, 一块噪声多大（贴图像素）, 第几张, 0]；u_still：不抖的两块（眼睛），
+// [中心, 半宽半高]，贴图坐标。关着时取样的位置不变，画出来跟没有它一样
 const FS = `#version 300 es
 precision highp float;
 in vec2 v_uv; in vec4 v_col; in float v_glow;
 uniform sampler2D u_tex;
+uniform float u_mask;   // 1: a one-channel white mask (Renderer.mask); that byte is the alpha
+uniform vec4 u_boil;
+uniform vec4 u_still[2];
 layout(location = 0) out vec4 o_scene;
 layout(location = 1) out vec4 o_glow;
+float h2(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float vn(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y) * 2.0 - 1.0;
+}
 void main() {
-  vec4 c = texture(u_tex, v_uv) * v_col;
+  vec2 uv = v_uv;
+  if (u_boil.x > 0.0) {
+    vec2 size = vec2(textureSize(u_tex, 0)), q = uv * size / u_boil.y;
+    float k = u_boil.x;
+    for (int i = 0; i < 2; i++) if (u_still[i].z > 0.0) k *= smoothstep(0.8, 1.25, length((uv - u_still[i].xy) / u_still[i].zw));
+    float s = u_boil.z * 37.0;
+    uv += vec2(vn(q + s) + 0.5 * vn(q * 2.7 + s + 5.0), vn(q + s + 71.0) + 0.5 * vn(q * 2.7 + s + 90.0)) * k / size;
+  }
+  vec4 c = texture(u_tex, uv);
+  if (u_mask > 0.5) c = vec4(c.r);
+  c *= v_col;
   if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0);
   o_scene = c;
   o_glow = vec4(c.rgb * v_glow, c.a);
@@ -53,14 +73,15 @@ void main() {
 const FINAL_FS = `#version 300 es
 precision highp float; in vec2 v_uv;
 uniform sampler2D u_scene; uniform sampler2D u_bloom;
-uniform vec2 u_res; uniform float u_bloomAmt, u_exposure, u_flash, u_chroma, u_vignette, u_grain, u_time, u_glitch, u_glitchSeed;
+uniform vec2 u_res; uniform float u_bloomAmt, u_exposure, u_flash, u_chroma, u_vignette, u_grain, u_time, u_glitch, u_glitchSeed, u_knee;
 uniform vec3 u_flashCol;
 uniform vec4 u_wave[4]; uniform float u_waveW[4];   // shock waves that push the picture: centre (px, y up), radius, push px
 out vec4 o;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 grab(vec2 uv) { return texture(u_scene, uv).rgb + texture(u_bloom, uv).rgb * u_bloomAmt; }
+// above u_knee colours roll off gently (white-hot tubes keep some shape); 1 leaves every colour as it is
 vec3 soft(vec3 c) {
-  vec3 k = vec3(0.8);
+  vec3 k = vec3(u_knee);
   return mix(c, k + 0.25 * (1.0 - exp(-(c - k) / 0.25)), step(k, c));
 }
 void main() {
@@ -97,6 +118,13 @@ void main() {
 const FLOATS = 9;              // x y u v r g b a glow
 const MAX_QUADS = 16000;
 
+function shrunk(src, k) {
+  const w = src.videoWidth || src.width, h = src.videoHeight || src.height, cv = document.createElement("canvas");
+  cv.width = Math.max(1, Math.floor(w * k)); cv.height = Math.max(1, Math.floor(h * k));
+  const q = cv.getContext("2d");
+  q.imageSmoothingQuality = "high"; q.drawImage(src, 0, 0, cv.width, cv.height);
+  return cv;
+}
 export class Renderer {
   constructor(canvas, w, h) {
     this.w = w; this.h = h;
@@ -104,6 +132,7 @@ export class Renderer {
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
     if (!gl) throw new Error(t("这台电脑的浏览器开不了 WebGL2，画面画不出来。更新显卡驱动，或在 Edge / Chrome 的设置里打开「图形加速」后再试"));
     this.gl = gl;
+    this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);   // 贴图一边最多多少像素，超了显卡不收、画出来是空的
     this.hdr = !!gl.getExtension("EXT_color_buffer_float");
     this.main = this.program(VS, FS);
     this.down = this.program(FULL_VS, DOWN_FS);
@@ -138,9 +167,11 @@ export class Renderer {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.glowTex, 0);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    // 光晕：一层层缩一半、再叠回去。4K 头上多缩一层、从 1080 那么大的那层起算，光散开的范围才跟 1080 一样；1080 是 6 层
     this.levels = [];
+    this.lead = Math.max(0, Math.round(Math.log2(h / 1080)));
     let lw = w, lh = h;
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 6 + this.lead; i++) {
       lw = Math.max(1, Math.round(lw / 2)); lh = Math.max(1, Math.round(lh / 2));
       const tex = this.target(lw, lh, fmt);
       const fbo = gl.createFramebuffer();
@@ -161,6 +192,8 @@ export class Renderer {
     this.starInk = this.texture(starCanvas(14), true);     // the same star grown by 14 px: its dark edge
     this.leaf = this.texture(leafCanvas(0), true);         // solid petal 100x148 (draw width = 0.676 x height)
     this.leafInk = this.texture(leafCanvas(9), true);      // the same petal grown by 9 px: its dark edge
+    this.later = false; this.bakes = new Set(); this.bakeError = "";   // 蜡笔的贴图交给后台线程烘（crayon.js 的 bake）
+    this.boil = null;   // 抖线（人物块设）：{ amp, cell, k, still }，画完马上清掉
     this.ident = [1, 0, 0, 0, 1, 0, 0, 0, 1];
     this.cur = { tex: this.white, blend: "alpha", xf: this.ident };
   }
@@ -194,24 +227,84 @@ export class Renderer {
     return t;
   }
 
-  // Upload a canvas/image/video as a premultiplied texture. mip=true for images shown smaller than their size.
-  texture(src, mip = false, tex = null) {
+  // 后台线程手上的贴图全烘好、补上。
+  async baked() { while (this.bakes.size) await Promise.all(this.bakes); }
+  // 显卡出没出事：显存装不下（那之后传的贴图是空的）、画布整个丢了。会等显卡把手上的活干完，别每帧问
+  trouble() {
     const gl = this.gl;
+    if (gl.isContextLost()) return "lost";
+    for (let i = 0; i < 16; i++) { const e = gl.getError(); if (e === gl.OUT_OF_MEMORY) return "memory"; if (!e) break; }
+    return "";
+  }
+
+  // Upload a canvas/image/video as a premultiplied texture. mip=true for images shown smaller than their size.
+  // 比显卡收得下的还大的先缩小再传（贴图坐标是几成，画出来位置大小不变）
+  texture(src, mip = false, tex = null) {
+    const gl = this.gl, big = Math.max(src.videoWidth || src.width || 0, src.videoHeight || src.height || 0);
+    if (big > this.maxTexture) src = shrunk(src, this.maxTexture / big);
     const t = tex || gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    this.wrap(mip);
+    if (src.width) { t.w = src.width; t.h = src.height; } else if (src.videoWidth) { t.w = src.videoWidth; t.h = src.videoHeight; }
+    return t;
+  }
+
+  // 白的、只有透明度的贴图（蜡笔那套的描边、填色、浅纹，画的时候染色）：a 是一格格的透明度，0–1 的数组，或者现成的字节。
+  // 一个像素只存一个字节，画出来跟四个通道的白图一模一样，占的显存是它的四分之一。a 空着：先占个位置（一个透明的点），烘好了
+  // 拿着它（tex）再传一回
+  mask(a, w, h, mip = false, tex = null) {
+    const gl = this.gl, px = !a ? new Uint8Array(1) : a instanceof Uint8Array ? a : new Uint8Array(a.length);
+    if (a && px !== a) for (let i = 0; i < a.length; i++) px[i] = Math.round(a[i] * 255);
+    if (a && Math.max(w, h) > this.maxTexture) {   // 显卡收不下的：变回画布，照 texture 那样先缩
+      const cv = document.createElement("canvas"), q = cv.getContext("2d");
+      cv.width = w; cv.height = h;
+      const im = q.createImageData(w, h), p = im.data.fill(255);
+      for (let i = 0; i < px.length; i++) p[i * 4 + 3] = px[i];
+      q.putImageData(im, 0, 0);
+      if (tex) tex.mask = false;
+      return this.texture(cv, mip, tex);
+    }
+    const t = tex || gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a ? w : 1, a ? h : 1, 0, gl.RED, gl.UNSIGNED_BYTE, px);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    this.wrap(mip);
+    return Object.assign(t, { w, h, mask: true });
+  }
+  wrap(mip) {
+    const gl = this.gl;
     if (mip) gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    if (src.width) { t.w = src.width; t.h = src.height; } else if (src.videoWidth) { t.w = src.videoWidth; t.h = src.videoHeight; }
+  }
+
+  // 同一张图好几块都用（一个人物一段一块）：贴图只传一份，用一回记一回，最后一块丢掉它才真删。
+  // img：谁的（图换了就是新的一份）；key：同一张图做成的几样，各一份；make：头一回怎么做
+  shared(img, key, make) {
+    this.pool = this.pool || new Map();
+    if (!this.pool.has(img)) this.pool.set(img, new Map());
+    const of = this.pool.get(img);
+    if (!of.has(key)) { const t = make(); t.shared = { img, key, n: 0 }; of.set(key, t); }
+    const t = of.get(key);
+    t.shared.n++;
     return t;
   }
 
-  deleteTexture(t) { this.gl.deleteTexture(t); }
+  deleteTexture(t) {
+    if (t && t.shared) {
+      if (--t.shared.n > 0) return;
+      const { img, key } = t.shared, of = this.pool.get(img);
+      of.delete(key); if (!of.size) this.pool.delete(img);
+    }
+    if (t) t.gone = true;
+    this.gl.deleteTexture(t);
+  }
 
   // Antialias solid shapes: draw the scene into multisampled buffers and resolve them into the scene and glow textures.
   // n = 0 turns it off (the picture is then exactly what it was without this). Needs float renderbuffers; without
@@ -274,6 +367,7 @@ export class Renderer {
   split() {
     const gl = this.gl, m = this.msaa;
     this.flush();
+    this.parted = true;
     if (m ? !m.sten : !this.sten) {
       const rb = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
@@ -296,7 +390,7 @@ export class Renderer {
     this.flush();
     gl.colorMask(true, true, true, true);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-    if (v == null) gl.disable(gl.STENCIL_TEST);
+    if (v == null) { gl.disable(gl.STENCIL_TEST); this.parted = false; }
     else { gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, v, 0xff); }
   }
 
@@ -363,6 +457,10 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.cur.tex);
     gl.uniform1i(P.u.u_tex, 0);
+    gl.uniform1f(P.u.u_mask, this.cur.tex.mask ? 1 : 0);
+    const B = this.boil;
+    gl.uniform4f(P.u.u_boil, B ? B.amp : 0, B ? B.cell : 1, B ? B.k : 0, 0);
+    if (B) { const e = new Float32Array(8); (B.still || []).slice(0, 2).forEach((q, i) => e.set(q, i * 4)); gl.uniform4fv(P.u["u_still[0]"], e); }
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data, 0, this.n * 4 * FLOATS);
@@ -407,26 +505,27 @@ export class Renderer {
     // 往回叠：最宽的三层乘 post.tail（光晕散多远；项目没写时 scene.js 照画风补上，见 tailDef。霓虹灯 0.5：光留在灯管边上，
     // 不铺满整屏把黑抬灰）
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    for (let i = this.levels.length - 1; i > 0; i--) {
+    for (let i = this.levels.length - 1; i > this.lead; i--) {
       const S = this.levels[i], D = this.levels[i - 1];
       this.pass(this.up, D.fbo, D.w, D.h, (u) => {
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S.tex); gl.uniform1i(u.u_src, 0);
         gl.uniform2f(u.u_half, 0.5 / S.w, 0.5 / S.h);
-        gl.uniform1f(u.u_gain, i >= 3 ? (post.tail ?? 1) : 1);
+        gl.uniform1f(u.u_gain, i - this.lead >= 3 ? (post.tail ?? 1) : 1);
       });
     }
     gl.disable(gl.BLEND);
     this.pass(this.final, null, this.w, this.h, (u) => {
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex); gl.uniform1i(u.u_scene, 0);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.levels[0].tex); gl.uniform1i(u.u_bloom, 1);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.levels[this.lead].tex); gl.uniform1i(u.u_bloom, 1);
       gl.uniform2f(u.u_res, this.w, this.h);
       gl.uniform1f(u.u_bloomAmt, post.bloom);
       gl.uniform1f(u.u_exposure, post.exposure);
       gl.uniform1f(u.u_flash, post.flash);
       gl.uniform3fv(u.u_flashCol, post.flashCol);
-      gl.uniform1f(u.u_chroma, post.chroma);
+      gl.uniform1f(u.u_chroma, post.chroma * (this.h / 1080));
       gl.uniform1f(u.u_vignette, post.vignette);
       gl.uniform1f(u.u_grain, post.grain);
+      gl.uniform1f(u.u_knee, post.knee ?? 0.8);
       gl.uniform1f(u.u_time, post.time);
       gl.uniform1f(u.u_glitch, post.glitch);
       gl.uniform1f(u.u_glitchSeed, post.glitchSeed);

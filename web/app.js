@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The render page: export frame by frame, take shots, or just play (no editing). The editor is editor.js.
 import { Scene, loadFonts, loadAssets } from "./scene.js";
+import { EFFECTS } from "./schema.js";
 import { t } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
@@ -27,11 +28,44 @@ async function main() {
   preview(scene, project);
 }
 
+// 到 t 该建的先一样样建好（回建了几样），每隔几秒跟服务说一声还活着：一段的图一口气建要一分钟上下，闷着太久会被当成卡死重启
+async function ready(scene, t) {
+  const due = scene.arrive(t);
+  if (!due.length) return 0;
+  const r = scene.r;
+  let last = performance.now();
+  const alive = async (say) => { if (performance.now() - last > 5000) { last = performance.now(); await post("/api/log", `t=${t.toFixed(1)} ${say}`, "text/plain").catch(() => {}); } };
+  // 贴图交给后台线程一起烘；手上压着的多了先等几件，烘好的字节才不会堆在内存里
+  r.later = true;
+  try {
+    for (const [i, [j, id]] of due.entries()) {
+      scene.build(j, id);
+      while (r.bakes.size > 24) await Promise.race(r.bakes);
+      await alive(`building ${i + 1}/${due.length}`);
+    }
+  } finally { r.later = false; }
+  while (r.bakes.size) { await Promise.race(r.bakes); await alive(`baking, ${r.bakes.size} left`); }
+  scene.pick();
+  return due.length;
+}
+
+// 少了东西的片子不出：有效果没建起来、图没载进来、显存不够（贴图是空的），一样样列出来、停下
+function whole(scene) {
+  const bad = new Map(), count = (type, why) => { const k = `${type ? (EFFECTS[type] || { name: type }).name : t("歌词")}: ${why}`; bad.set(k, (bad.get(k) || 0) + 1); };
+  for (const [type, why] of scene.assets.failed || []) count(type, why);
+  for (const [type, why] of scene.failed.values()) count(type, why);
+  if (scene.r.bakeError) count("", scene.r.bakeError);
+  const gpu = scene.r.trouble();
+  if (gpu) bad.set(gpu === "memory" ? t("显存不够") : t("显卡停了"), 1);
+  if (bad.size) throw Object.assign(new Error(t("有东西没画出来，不出了：{list}", { list: [...bad].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join("; ") })), { plain: true });
+}
+
 async function exportVideo(scene, job) {
   try {
     const fps = job.fps || scene.fps;
-    const t0 = job.from ?? 0, t1 = job.to ?? scene.duration;
+    const t0 = job.from ?? 0, t1 = job.to ?? scene.P.end ?? scene.duration;   // 项目写了 end 的，片子到那一秒为止
     const n = Math.round((t1 - t0) * fps);
+    await ready(scene, t0); whole(scene);
     await post("/api/export/begin", JSON.stringify({ w: scene.W, h: scene.H, fps, from: t0, to: t0 + n / fps }));
     // frames go over a WebSocket (fetch bodies pile up in the browser's blob storage and stall after ~900 frames)
     const ws = new WebSocket(`ws://${location.host}/ws`);
@@ -44,6 +78,7 @@ async function exportVideo(scene, job) {
     report(`frame 0/${n}`);
     for (let i = 0; i < n; i++) {
       const t = t0 + i / fps;
+      if (await ready(scene, t) || i % fps === 0) whole(scene);
       await scene.seekVideos(t);
       scene.render(t);
       const px = scene.r.readPixels();
@@ -57,7 +92,7 @@ async function exportVideo(scene, job) {
     ws.close();
     await post("/api/export/end", "{}");
   } catch (e) {
-    report("export failed: " + (e.stack || e));
+    report("export failed: " + (e.plain ? e.message : e.stack || e));
     await post("/api/done", JSON.stringify({ error: String(e) }));
   }
 }
@@ -65,6 +100,7 @@ async function exportVideo(scene, job) {
 async function shots(scene, job) {
   try {
     for (const t of job.times) {
+      await ready(scene, t); whole(scene);
       await scene.seekVideos(t);
       scene.render(t);
       const px = scene.r.readPixels();
@@ -72,7 +108,7 @@ async function shots(scene, job) {
     }
     await post("/api/done", JSON.stringify({ shots: job.times.length, hdr: scene.r.hdr }));
   } catch (e) {
-    report("shots failed: " + (e.stack || e));
+    report("shots failed: " + (e.plain ? e.message : e.stack || e));
     await post("/api/done", JSON.stringify({ error: String(e) }));
   }
 }

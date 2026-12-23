@@ -190,6 +190,8 @@ html:lang(en) .solo { padding: 2px 7px; }   /* 英文只留图标（Focus、Solo
 #center { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--stage); }
 #stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 18px; }
 #view { max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; box-shadow: var(--sh-l), 0 0 0 1px rgba(0, 0, 0, .06); }
+#wait { position: absolute; right: 30px; top: 28px; padding: 5px 13px; border-radius: 16px; font-size: 12.5px; color: var(--text); background: var(--solid); border: 1px solid var(--line); box-shadow: var(--sh-m); opacity: 0; transition: opacity .15s; pointer-events: none; }
+#wait.on { opacity: 1; transition-delay: .25s; }
 #ov { position: absolute; border: 1.5px dashed var(--cool); cursor: move; }
 #ov i { position: absolute; width: 12px; height: 12px; background: var(--cool); border: 2px solid #fff; border-radius: 3px; }
 #ov i[data-h=nw] { left: -7px; top: -7px; cursor: nwse-resize; } #ov i[data-h=se] { right: -7px; bottom: -7px; cursor: nwse-resize; }
@@ -250,6 +252,7 @@ html:lang(en) .solo { padding: 2px 7px; }   /* 英文只留图标（Focus、Solo
 .fx .tk { display: inline-flex; align-items: center; gap: 4px; }
 .fx .tk i { width: 7px; height: 7px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--solid) 70%, transparent); }
 .fx .tk.none { color: var(--dim); }
+.fx .when { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
 .fx.off .nm, .fx.off .fxi { opacity: .45; }
 .fx .tools { display: none; gap: 2px; }
 .fx:hover .tools, .fx.sel .tools { display: flex; }
@@ -276,6 +279,22 @@ html:lang(en) .solo { padding: 2px 7px; }   /* 英文只留图标（Focus、Solo
 .sw { display: flex; gap: 5px; margin-top: 4px; }
 .sw button { flex: 1; padding: 6px 0 4px; font-size: 11.5px; color: #000; text-shadow: 0 0 3px rgba(255, 255, 255, .6); border: 2px solid transparent; }
 .sw button.on { border-color: var(--text); box-shadow: 0 0 0 1px #fff inset; }
+/* 配色的几格 + 自己挑一个；写了 none 的头一格是空着（自动、不描） */
+.sw.paint { flex-wrap: wrap; }                            /* 英文的格名长，排两行 */
+.sw.paint button, .sw.paint .own { flex: 1 1 auto; border-radius: 8px; }
+.sw.paint button { padding: 6px 3px 4px; }
+.sw.paint .own { flex: 0 1 auto; min-width: 48px; }
+.sw.paint button.dk { color: #fff; text-shadow: 0 0 3px rgba(0, 0, 0, .7); }
+.sw.paint button.none { color: var(--text2); text-shadow: none; background: var(--soft); }
+.sw.paint .own { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 3px 2px; font-size: 11px; color: var(--text2); border: 2px solid var(--line); cursor: pointer; }
+.sw.paint .own.on { border-color: var(--text); }
+.sw.paint .own input { width: 26px; height: 13px; padding: 0; border: 0; background: none; cursor: pointer; }
+/* 画面四个角点选 */
+.corners { position: relative; width: 72px; height: 42px; border: 1.5px solid var(--line); border-radius: 6px; background: var(--soft); }
+.corners button { position: absolute; width: 18px; height: 18px; padding: 0; border-radius: 50%; }
+.corners .tl { left: 3px; top: 3px; } .corners .tr { right: 3px; top: 3px; } .corners .bl { left: 3px; bottom: 3px; } .corners .br { right: 3px; bottom: 3px; }
+.corners button.on { background: var(--hot-grad); border-color: transparent; }
+.hint.need { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--soft); color: var(--hot); }
 .file { display: flex; gap: 6px; align-items: center; margin-top: 3px; }
 .file span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cool); }
 details { margin: 10px 0; border-top: 1px dashed var(--line); padding-top: 6px; }

@@ -15,6 +15,8 @@ const LOOK_OWN = Object.fromEntries(LOOKS.map((l) => [l[0], l[3]]));
 // 歌词、歌名卡：一句（歌名卡是一回）从出来到退场用同一种画风画完，照它出来后 LYRIC_SNAP 秒（歌词对齐找音的范围）那一刻
 // 所在的段：段头多半正好压在一句开头，歌词对齐到音以后常早几毫秒，转场的缝也在段头前就动了，这样出来的那句算新一段的
 const PER_LINE = new Set(["lyrics", "title"]);
+// 照歌词的时刻排的几种：歌词变了要重建
+const BY_LYRICS = new Set(["lyrics", "title", "figure"]);
 // 能在段上换样子的效果种类：schema 里带「样子」（kind: "style"）参数的，种类 → 那个参数。歌词、歌名卡没有样子
 export const STYLE_KINDS = Object.fromEntries(Object.entries(EFFECTS).flatMap(([type, E]) => {
   const p = E.params.find((q) => q.kind === "style");
@@ -52,6 +54,17 @@ function shotPose(id, u) {
   return Array.isArray(s[0]) ? lerp4(s[0], s[1], u) : s;
 }
 
+// 编辑器里分着建（Scene.paced）：提前 AHEAD 秒备下面要用的，过了 KEEP 秒才拆；一帧最多花 PACE 毫秒建，手上压着 PILE 件没烘完就先不建
+const AHEAD = 15, KEEP = 5, PACE = 20, PILE = 24;
+// 效果 c 离 t 这一刻多远（秒）：画面上正有它、一秒里要出场的是 0，后面才出场的照还差几秒，已经出完场的排在最后。
+// 看不出几点出场的当一直都在
+function farFrom(c, t) {
+  const list = [c.cues, c.items, c.keys, c.pages].find(Array.isArray) || [], on = list.filter((q) => q && q.t != null && !q.hide), last = list[list.length - 1] || {};
+  const a = c.from ?? c.at ?? (on.length ? Math.min(...on.map((q) => q.t)) : -Infinity);
+  const b = c.to ?? (last.hide ? last.t : c.items && on.length && on.every((q) => q.to != null) ? Math.max(...on.map((q) => q.to)) : Infinity);
+  return t < a - 1 ? a - 1 - t : t > b + 1 ? 1000 + t - b : 0;
+}
+
 export async function loadImage(url) {
   // onload, not decode(): decode() can stall for seconds while the page is in the background
   const img = new Image();
@@ -71,20 +84,30 @@ export async function loadFonts(project) {
     catch (e) { console.warn("font", f.family, e); }
   }
 }
-// Images and videos the elements point at, plus the lyric lines.
+// Images and videos the elements point at, plus the lyric lines. failed：没载进来的，[[哪种效果, 怎么了], …]（关着的不算；歌词那条
+// 种类是空的），出片时照它停下
 export async function loadAssets(project, have = { images: {}, videos: {} }) {
-  const images = have.images, videos = have.videos;
+  const images = have.images, videos = have.videos, failed = [];
   for (const el of project.elements || []) {
+    const bad = (e) => { console.warn(e); if (!el.off) failed.push([el.type, e.message]); };
     try {
-      if (el.type === "image" && el.src && !images[el.src]) images[el.src] = await loadImage(el.src);
+      if ((el.type === "image" || el.type === "backdrop") && el.src && !images[el.src]) images[el.src] = await loadImage(el.src);
+      if (el.type === "bigshadow" && el.src && !images[el.src]) images[el.src] = await loadImage(el.src);
+      if (el.type === "popper" && el.cone && el.cone.src && !images[el.cone.src]) images[el.cone.src] = await loadImage(el.cone.src);
+      if (el.type === "crayonsheet") for (const p of [...(el.pages || []), el.hands]) if (p && p.src && !images[p.src]) images[p.src] = await loadImage(p.src);
       if (el.type === "panel" && el.src && !videos[el.src]) videos[el.src] = await loadVideo(el.src);
-    } catch (e) { console.warn(e); }
+      if (el.type === "figure") {   // 人物：每个姿势的图、闭眼图、别的脸
+        for (const p of Object.values(el.poses || {})) for (const u of [p && p.src, p && p.blinkSrc, ...((p && Array.isArray(p.faces) ? p.faces : []).map((x) => x && x.src))]) {
+          if (u && !images[u]) { try { images[u] = await loadImage(u); } catch (e) { bad(e); } }
+        }
+      }
+    } catch (e) { bad(e); }
   }
   let lyrics = [];
   if (project.lyrics) {
-    try { lyrics = await (await fetch(project.lyrics)).json(); } catch (e) { console.warn("lyrics", e); }
+    try { lyrics = await (await fetch(project.lyrics)).json(); } catch (e) { console.warn("lyrics", e); failed.push(["", String(e.message || e)]); }
   }
-  return { images, videos, lyrics };
+  return { images, videos, lyrics, failed };
 }
 
 export class Scene {
@@ -97,13 +120,20 @@ export class Scene {
     this.r = new Renderer(canvas, this.W, this.H);
     this.assets = assets;
     this.ctx = { r: this.r, F: this.F, W: this.W, H: this.H, images: assets.images, videos: assets.videos, lyrics: assets.lyrics,
+      cuts: () => this.cuts,
       title: () => this.P.title || "" };   // the song's name as it is now (the title card shows it unless it has its own)
     this.camera = null;
     this.elements = [];
+    this.failed = new Map();   // 没建起来的效果：第几样 → [哪种, 怎么了]。编辑器照旧画别的，出片时照它停下
     this.inst = null;   // 每样效果建好的几个（照哪种画风、换成哪个样子各一个，只建段上用得到的），见 syncLines
     // The editor's 单看: null draws everything; { els: Set of element indices, cam, pump } draws only those. Only the
     // editor sets it — the export page builds its own Scene from the saved project, so a video is always the whole.
     this.view = null;
+    // 编辑器里开着：写了 only 的（长项目几百样，一口气建要十几秒，界面会卡住）一帧建几样，离播放头近的先建，下一批提前备着。
+    // 出片、出静帧不开，都建齐了才画。busy：还有没建完、没烘完的，接着画下一帧；lack：其中这一刻画面上该有的几样
+    this.paced = false; this.busy = false; this.lack = 0;
+    this.wait = new WeakSet();     // 排着队等 render 一帧帧建的（记的是 inst 里那一格，挪了次序也跟着走）
+    this.baking = new WeakMap();   // 建好了、贴图还在后台线程烘着的：inst 里那一格 → 等哪几件
     this.applyGlobals();
     this.rebuildAll();
     this.duration = this.F.duration;
@@ -115,6 +145,10 @@ export class Scene {
     const pals = P.palettes && P.palettes.length ? P.palettes : [DEFAULT_PALETTE];
     this.palettes = pals.map((p) => Object.fromEntries(Object.entries({ ...DEFAULT_PALETTE, ...p }).map(([k, v]) => [k, hex(v)])));
     this.sections = (P.sections && P.sections.length ? P.sections : [{ t: 0, palette: 0 }]).slice().sort((a, b) => a.t - b.t);
+    // 每段开头的时刻（拉炮、彩纸能跟着它炸）：整首的开头不算，只有一段的才算它。挪了分界线换一份新的，跟着的效果看见不是原来那份就重排
+    const cuts = this.sections.map((s) => s.t).filter((t) => t > 0.2);
+    if (!cuts.length) cuts.push(this.sections[0].t);
+    if (String(cuts) !== String(this.cuts)) this.cuts = cuts;
     this.post0 = Object.assign({}, DEFAULT_POST, P.post || {});
     this.hasWipes = this.sections.some((x, i) => i > 0 && WIPES[x.wipe]);
     this.hasShots = this.hasWipes || this.sections.some((x) => SHOTS[x.shot]);
@@ -187,15 +221,65 @@ export class Scene {
     const want = base.map((id) => new Set([id]));
     for (const L of lines.values()) L.ids.forEach((id, j) => want[j].add(id));
     this.inst.forEach((m, j) => { for (const [id, e] of m) if (!want[j].has(id)) { this.dispose(e); m.delete(id); } });
-    // 先建整首那套、再建别的，跟原来先整首、再另一种画风一个次序
-    const build = (j, id) => { if (!this.inst[j].has(id)) { const [key, style] = id.split("|"); this.inst[j].set(id, id ? this.make(els[j], key, style) : null); } };
-    base.forEach((id, j) => build(j, id));
-    want.forEach((ids, j) => { for (const id of ids) build(j, id); });
-    const pick = (ids) => ids.map((id, j) => this.inst[j].get(id) || null);
-    this.elements = pick(base);
-    this.lines = [...lines.values()];
-    for (const L of this.lines) L.set = pick(L.ids);
+    this.base = base; this.want = want; this.lines = [...lines.values()];
+    // 分着建的时候（paced）：写了 only 的一下少了好几样（整首换了画风、撤了一大步），留给 render 一帧帧建；三样以内是刚改的那样，
+    // 当场建好，画面不闪
+    if (this.paced) {
+      const fresh = this.inst.filter((m, j) => els[j].only && !this.wait.has(m) && this.due(j) && [...want[j]].some((id) => !m.has(id)));
+      if (fresh.length > 3) for (const m of fresh) this.wait.add(m);
+    }
+    const now = (j) => this.due(j) && !this.wait.has(this.inst[j]);
+    // 先建整首那套、再建别的，跟原来先整首、再另一种画风一个次序；写了 only 的，这会儿不在那几秒就先不建
+    base.forEach((id, j) => { if (now(j)) this.build(j, id); });
+    want.forEach((ids, j) => { if (now(j)) for (const id of ids) this.build(j, id); });
+    this.pick();
     this.syncAA();
+  }
+  build(j, id) {
+    if (this.inst[j].has(id)) return;
+    const [key, style] = id.split("|");
+    this.why = "";
+    this.ctx.from = this.donor && this.donor[0] === j ? this.donor[1] : null;
+    this.inst[j].set(id, id ? this.make(this.P.elements[j], key, style) : null);
+    if (this.why) this.failed.set(j, [this.P.elements[j].type, this.why]); else this.failed.delete(j);
+  }
+  pick() {
+    const pick = (ids) => ids.map((id, j) => this.inst[j].get(id) || null);
+    this.elements = pick(this.base);
+    for (const L of this.lines) L.set = pick(L.ids);
+  }
+  // 整首一次载不下的长项目：效果写 only: [从, 到]（秒），画到那几秒才建，出了那几秒就拆掉、显存还回去。没写的一直在。
+  // 边上要留多少（转场早半秒就画下一段）由写项目的人留在 only 里，这里一点不多留
+  due(j, t = this.at, before = 0, after = 0) { const o = (this.P.elements[j] || {}).only; return !o || (t >= o[0] - before && t < o[1] + after); }
+  // 到 t 这一刻：该拆的拆、还没建的列出来（出片时一样样建，中间跟服务报一声，见 app.js 的 ready）
+  arrive(t) {
+    this.at = t;
+    const ahead = this.paced ? AHEAD : 0, keep = this.paced ? KEEP : 0;
+    let gone = false;
+    this.inst.forEach((m, j) => { if (m.size && !this.due(j, t, ahead + keep, keep)) { for (const e of m.values()) this.dispose(e); m.clear(); gone = true; } });
+    if (gone) this.pick();
+    return this.inst.flatMap((m, j) => (this.due(j, t, ahead) ? [...this.want[j]].filter((id) => !m.has(id)).map((id) => [j, id]) : []));
+  }
+  // 编辑器里一帧建几样（todo 是 arrive 列的）：毛边、布纹交给后台线程烘，烘好以前那一样画出来什么都没有，烘好了自己补上
+  pace(t, todo) {
+    const r = this.r, els = this.P.elements, t0 = performance.now();
+    for (const [j] of todo) this.wait.add(this.inst[j]);
+    const line = todo.map((q) => [farFrom(els[q[0]], t) + (this.due(q[0]) ? 0 : 0.001), q]).sort((a, b) => a[0] - b[0]);
+    let n = 0;
+    r.later = true;
+    try {
+      for (; n < line.length && r.bakes.size < PILE && (!n || performance.now() - t0 < PACE); n++) {
+        const [j, id] = line[n][1], m = this.inst[j], had = new Set(r.bakes);
+        this.build(j, id);
+        const mine = [...r.bakes].filter((b) => !had.has(b));
+        if (mine.length) this.baking.set(m, [...(this.baking.get(m) || []), ...mine]);
+        if ([...this.want[j]].every((k) => m.has(k))) this.wait.delete(m);
+      }
+    } finally { r.later = false; }
+    if (n) this.pick();
+    this.busy = n < line.length || r.bakes.size > 0;
+    this.lack = !this.busy ? 0 : this.inst.filter((m, j) => this.due(j) && farFrom(els[j], t) === 0
+      && ([...this.want[j]].some((id) => !m.has(id)) || (this.baking.get(m) || []).some((b) => r.bakes.has(b)))).length;
   }
   // 段 i 换了样子进来：有哪样效果的样子跟前一段不一样（只看样子，画风换没换是 turns）
   restyles(i) {
@@ -229,7 +313,8 @@ export class Scene {
   tailDef() { return Scene.popish(this.P) ? 1 : 0.5; }
   // 整屏明暗多大（pump.amount）没写时：漫画块 0.09，霓虹灯 0.03（灯管本来顶着白，每下底鼓整屏提亮 9% 就成了闪）
   pumpDef() { return Scene.popish(this.P) ? 0.09 : 0.03; }
-  shown(i) { return !this.view || this.view.els.has(i); }
+  // 提前备好的（分着建的时候）还没到 only 那几秒，先不画：编辑器里看到的跟出片一样
+  shown(i) { return (!this.view || this.view.els.has(i)) && (!this.paced || this.due(i)); }
   // One element, at its 不透明度 (opacity: every vertex colour scaled, so glowing lines fade exactly like a layer's opacity).
   drawEl(i, f, E = this.elements) { this.drawOne(E[i], i, f); }
   drawOne(e, i, f) {
@@ -248,7 +333,7 @@ export class Scene {
   make(c, key = this.baseKey, style = "") {
     if (!c || c.off) return null;
     const T = TYPES[c.type];
-    if (!T) { this.onError("unknown element " + c.type); return null; }
+    if (!T) { this.onError(this.why = "unknown element " + c.type); return null; }
     if (c.hit == null && key === "pop") c = { ...c, hit: 1 };
     if (style) c = { ...c, style };
     try {
@@ -256,7 +341,7 @@ export class Scene {
       // 这一句（这一回）归不归这种画风画：整首只有一种画风时全画
       if (PER_LINE.has(c.type)) e.keep = (t0) => !this.altKey || this.keyAt(t0 + LYRIC_SNAP) === key;
       return e;
-    } catch (e) { this.onError(`element ${c.type}: ${e.stack || e}`); return null; }
+    } catch (e) { this.why = String(e.message || e); this.onError(`element ${c.type}: ${e.stack || e}`); return null; }
   }
   // Solid shapes need their edges antialiased; glowing lines are soft already, and a project with none of the solid
   // drawings renders exactly as before. 有段换成漫画块的，那几段里没写打击感的也是实心（换样子不换实心不实心）
@@ -274,10 +359,31 @@ export class Scene {
     this.built = true;
     this.syncLines();
   }
+  // 撤销、重做：整份项目换成 P。设置一字不差的效果接着用建好的（显存里的贴图也留着），只重建变了的几样；lyrics 换了歌词没有
+  swap(P, lyrics = false) {
+    const was = this.P.elements || [], inst = this.inst, at = new Map();
+    was.forEach((c, j) => { const k = JSON.stringify(c); at.has(k) ? at.get(k).push(j) : at.set(k, [j]); });
+    this.P = P;
+    this.inst = (P.elements || []).map((c, j, els) => {
+      const same = lyrics && BY_LYRICS.has(c.type) ? null : at.get(JSON.stringify(c));
+      if (!same || !same.length) return new Map();
+      const [i] = same.splice(Math.max(0, same.indexOf(j)), 1), m = inst[i];   // 一模一样的有好几个：先认原来那一行
+      inst[i] = null; els[j] = was[i];
+      return m;
+    });
+    for (const m of inst) if (m) for (const e of m.values()) this.dispose(e);
+    this.dispose(this.camera); this.rebuildCamera();
+    this.applyGlobals();
+  }
+  // 蜡笔那几样（类上写了 LIGHT）先建新的、再拆旧的：贴图能接着用的就接着用，拖滑块时不用每一下都重烘（crayon.js 的 inherit）
   rebuild(i) {
-    for (const e of this.inst[i].values()) this.dispose(e);
+    const was = [...this.inst[i].values()].filter(Boolean), late = was.filter((e) => e.constructor.LIGHT);
+    for (const e of was) if (!e.constructor.LIGHT) this.dispose(e);
     this.inst[i] = new Map();
+    this.donor = late.length ? [i, late[0]] : null;
     this.syncLines();
+    this.donor = this.ctx.from = null;
+    for (const e of late) this.dispose(e);
   }
   rebuildCamera() { this.camera = this.P.camera ? new TYPES.camera(this.P.camera, this.ctx) : null; }
   setFeatures(json) {
@@ -322,6 +428,16 @@ export class Scene {
     const w = i > 0 && WIPES[S[i].wipe];
     if (!w) return p;
     return [p[0] * (1 + 0.045 * (1 - outCubic((t - (S[i].t - w.lead)) / 0.45))), p[1], p[2], p[3]];
+  }
+
+  // 全画面定住（项目里的 holds: [{ from, to, at, zoom, zoomFrom, cx, cy }]）：from 到 to 这几秒，每样效果都停在 at 那一刻
+  // （没写就是 from）不动，抖线、弹、毛边、飘的也停；写了 live 的那几样照走（汗滴这种要它自己动的）。
+  // zoomFrom 起到 to 整张像一张照片那样慢慢推近到 zoom 倍，绕 (cx, cy)（占画面宽、高）。碰上转场的那几帧不管
+  holdAt(t) {
+    const h = (this.P.holds || []).find((q) => t >= q.from - 1e-6 && t < q.to - 1e-6);
+    if (!h) return null;
+    const z0 = h.zoomFrom ?? h.from;
+    return { t: h.at ?? h.from, k: 1 + ((h.zoom ?? 1) - 1) * smooth(z0, h.to, t), cx: (h.cx ?? 0.5) * this.W, cy: (h.cy ?? 0.5) * this.H };
   }
 
   // The wipe going on at time t, if any: the section it leads into (j) and how far along it is (p, 0..1).
@@ -374,6 +490,9 @@ export class Scene {
   }
 
   render(t) {
+    const due = this.arrive(t);
+    if (this.paced) this.pace(t, due);
+    else if (due.length) { for (const [j, id] of due) this.build(j, id); this.pick(); }
     const W = this.W, H = this.H;
     const pal = this.palAt(t);
     const shot = this.hasShots ? this.shotAt(t) : null;
@@ -381,7 +500,7 @@ export class Scene {
     const cam = { zoom: 1, shake: 0, rot: 0, x: 0, y: 0 };
     // 这一刻照哪段的阵容画：转场里是换进来的那段。转场两边画风不一样时，画面那几样和整屏明暗照缝走到哪混过去（只换样子的不动）
     const wipe = this.hasWipes ? this.wipeAt(t) : null, k = wipe ? wipe.j : this.sectionAt(t);
-    const split = !!wipe && this.lineOf[k] !== this.lineOf[k - 1];
+    const split = !!wipe && this.lineOf[k] !== this.lineOf[k - 1], hold = wipe ? null : this.holdAt(t);
     let own = this.postOf(k), amount = this.pumpOf(k);
     if (wipe && this.turns(k)) { const a = this.pumpOf(k - 1); own = mixPost(this.postOf(k - 1), own, wipe.p); amount = a + (amount - a) * wipe.p; }
     const post = { ...own, flash: 0, flashCol: pal.hi, time: t, glitch: 0, glitchSeed: 0, waves: [] };
@@ -412,6 +531,7 @@ export class Scene {
           }
           const a = z * Math.cos(rot), b = z * Math.sin(rot), c = -b, d = a, cx = W / 2, cy = H / 2;
           const m = [a, b, 0, c, d, 0, cx - a * cx - c * cy + sx, cy - b * cx - d * cy + sy, 1];
+          if (hold && hold.k !== 1) { for (const i of [0, 1, 3, 4, 6, 7]) m[i] *= hold.k; m[6] += hold.cx * (1 - hold.k); m[7] += hold.cy * (1 - hold.k); }
           cache.set(key, m);
           return m;
         },
@@ -419,14 +539,18 @@ export class Scene {
     };
     const f = frame(pal, shot, post, {});
     const V = this.view, E = this.lineOf[k].set;
-    if (this.camera && (!V || V.cam)) this.camera.pre(f);
-    for (let i = 0; i < E.length; i++) if (E[i] && E[i].pre && this.shown(i)) E[i].pre(f);   // a hidden one's flash and shake go too
+    // 定住的时候：停着的那几样拿到的时刻是停的那一刻，别的跟 f 共用（人物块记的位置也共用，照走的记号还跟得着人）
+    let g = f;
+    if (hold) { f.figs = {}; g = Object.create(f, { t: { value: hold.t } }); }
+    const now = (i) => (hold && !(this.P.elements[i] || {}).live ? g : f);
+    if (this.camera && (!V || V.cam)) this.camera.pre(g);
+    for (let i = 0; i < E.length; i++) if (E[i] && E[i].pre && this.shown(i)) E[i].pre(now(i));   // a hidden one's flash and shake go too
     const pump = this.P.pump;
     if (pump && pump.track && (!V || V.pump)) post.exposure *= 1 + amount * Math.min(1.5, this.F.punch(pump.track, t, pump.decay || 0.09)) * (0.4 + 0.6 * I);
     if (wipe) this.drawWipe(f, wipe, frame, split);
     else {
       this.r.begin(pal.bg);
-      for (let i = 0; i < E.length; i++) this.drawAt(i, f, E);
+      for (let i = 0; i < E.length; i++) this.drawAt(i, now(i), E);
     }
     post.flash = Math.min(post.flash, 0.85);
     this.r.end(post);
@@ -437,9 +561,9 @@ export class Scene {
 
   // While playing live: keep footage in step with the song.
   syncVideos(t, paused) {
-    for (const el of this.elements) {
+    for (const [i, el] of this.elements.entries()) {
       if (!el || !el.video) continue;
-      if (el.visible && !el.visible(t)) { if (!el.video.paused) el.video.pause(); continue; }
+      if ((el.visible && !el.visible(t)) || (this.paced && !this.due(i, t))) { if (!el.video.paused) el.video.pause(); continue; }
       const want = Math.max(0, t - (el.c.offset || 0)) * (el.c.rate || 1);
       if (paused) { if (Math.abs(el.video.currentTime - want) > 0.05) el.video.currentTime = want; el.video.pause(); }
       else { if (el.video.paused) el.video.play().catch(() => {}); if (Math.abs(el.video.currentTime - want) > 0.15) el.video.currentTime = want; }

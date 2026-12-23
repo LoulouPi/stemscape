@@ -6,6 +6,7 @@ export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 export const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 export const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 export const rgb = (c) => `rgb(${c.map((v) => Math.round(clamp(v) * 255)).join(",")})`;
+export const rgbHex = (c) => "#" + c.slice(0, 3).map((v) => Math.round(clamp(v) * 255).toString(16).padStart(2, "0")).join("");
 export const base = (p) => String(p || "").split(/[\\/]/).pop();
 export const r3 = (v) => Math.round(v * 1000) / 1000;
 

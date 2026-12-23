@@ -2,8 +2,12 @@
 // Scene elements. Each one is driven by one or more tracks and draws one part of the picture.
 // Every element is a pure function of time: rendering frame t never depends on frame t-1,
 // so preview can seek anywhere and export gives the same picture.
-import { rnd } from "./features.js";
+import { rnd, CUTS } from "./features.js";
 import { shade, tint, atLight, toLch, mixLch } from "./color.js";
+import { crayonize, bakeGlyph, boilAt, eyeSpots, CrayonShape, inherit } from "./crayon.js";
+import { Popper, CrayonBg, CrayonBurst, CrayonSheet, Garland } from "./crayonfx.js";
+import { Torch, Eyes, Snow, BigShadow } from "./crayonnight.js";
+import { Marks } from "./crayonmarks.js";
 
 const TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -21,6 +25,9 @@ const solidK = (f) => 0.74 + 0.26 * f.I;
 // The picture's own dark behind the solid drawings: the background colour's hue (the main colour's if the background
 // is plain black or grey) at lightness L, holding as much colour as that lightness can.
 const deepBase = (pal, L) => (toLch(pal.bg)[1] >= 0.012 ? atLight(pal.bg, L, 1.15, 0) : atLight(pal.a, L));
+// 亮天（天空的样子 light）的地平线那一档：比底色浅，底色本来就浅的再浅一些。地面在亮天下拿它当远处的雾
+const paleOf = (pal) => toLch(pal.bg)[0] > 0.8;
+const skyLow = (pal) => tint(pal.bg, paleOf(pal) ? 0.5 : 0.3);
 
 function circle(cx, cy, r, n = 128, deform = null) {
   const pts = [];
@@ -206,12 +213,16 @@ class Sky {
     if (this.c.track) this.phase = loudPhase(ctx.F, this.c.track);
   }
   // 霓虹灯的落日坐在哪、多大，先告诉地面：地面画完底色照着画倒影（没有地面就没有倒影）
-  pre(f) { if (!(this.c.hit > 0) && this.style === "sunset") f.layout.sun = this.sunAt(f); }
+  pre(f) {
+    if (this.style === "light") f.layout.light = true;   // 地面照这个换浅色
+    if (!(this.c.hit > 0) && this.style === "sunset") f.layout.sun = this.sunAt(f);
+  }
   sunAt(f) {
     const env = this.c.track ? f.F.hold(this.c.track, f.t, 0.4) : 0.5;
     return { x: f.W / 2, R: f.H * 0.26 * (1 + 0.04 * env), env, flow: 0.3 * f.t + (this.phase ? 0.5 * this.phase(f.t) : 0) };
   }
   draw(f) {
+    if (this.style === "light") return this.light(f);
     const { r, W, H, t, F, pal } = f, c = this.c, hz = c.horizon * H;
     const env = c.track ? F.hold(c.track, t, 0.4) : 0.5;
     r.setXf(f.xf(0.1));
@@ -243,16 +254,49 @@ class Sky {
     else r.quad(r.dot, "add", W / 2, hz, W * 2.0, H * 0.075, 0, add(pal.a, (0.05 + 0.12 * env + 0.07 * low2) * (0.4 + 0.6 * f.I)), 0.15);     // 霓虹灯：地平线只留窄窄一道
   }
 
+  // 亮天（style light）：底色不往黑里压。天就是底色，往地平线淡到浅一档；打击感开着时背后一整片放射条（比底色浅一档，
+  // 底色本来就浅的偏金），平的、不透明，铺底响了转得快一点；关着时几道淡色带横着漂。远处一些小点慢慢眨，用盖的不用加光
+  // （亮底上加光只会发白）。地面看 f.layout.light 换成浅色。不跟鼓闪
+  light(f) {
+    const { r, W, H, t, F, pal } = f, c = this.c, hz = c.horizon * H, S = H / 1080;
+    const env = c.track ? F.hold(c.track, t, 0.4) : 0.5, pale = paleOf(pal), low = skyLow(pal);
+    const ray = pale ? mixLch(pal.bg, pal.c, 0.3) : tint(pal.bg, 0.2);
+    r.setXf(f.xf(0.1));
+    r.quadPts(r.white, "alpha", [[-60, -60], [W + 60, -60], [W + 60, hz + 40], [-60, hz + 40]],
+      [over(pal.bg, 1), over(pal.bg, 1), over(low, 1), over(low, 1)], 0);
+    if (c.hit > 0) this.rays(f, hz, env, [ray, pal.bg]);
+    else {
+      const ph = this.phase ? 0.12 * this.phase(t) : 0, NP = 40;
+      for (let i = 0; i < 3; i++) {
+        const yc = hz * (0.2 + 0.225 * i), pts = [], aw = [];
+        for (let q = 0; q <= NP; q++) {
+          const x = -240 + ((W + 480) * q) / NP;
+          pts.push([x, yc + hz * 0.06 * Math.sin(x * 0.0016 + t * 0.03 * (1 + 0.4 * i) + i * 2.1)]);
+          aw.push(q === 0 || q === NP ? 0 : 0.35 + 0.65 * pw(0.5 + 0.5 * Math.sin(x * 0.0019 - t * 0.04 - ph + i * 1.3), 1.5));
+        }
+        r.line(pts, H * 0.12, over(ray, 0.45 + 0.25 * env), 0, "alpha", aw);
+      }
+    }
+    r.setXf(f.xf(0.05));
+    for (let i = 0, n = Math.round(c.stars * 0.3); i < n; i++) {
+      const x = ((rnd(i, 1) * W + t * (2 + 6 * rnd(i, 3))) % (W + 40)) - 20, y = rnd(i, 2) * hz * 0.96;
+      const tw = 0.5 + 0.5 * Math.sin(t * (0.8 + 2 * rnd(i, 4)) + i), s = (5 + 6 * rnd(i, 5)) * S;
+      r.quad(r.dot, "alpha", x, y, s, s, 0, over(rnd(i, 9) < 0.6 ? pal.c : pale ? pal.a : pal.hi, 0.3 + 0.45 * tw), 0);
+    }
+    r.setXf(f.xf(0.2));
+    r.quad(r.dot, "alpha", W / 2, hz, W * 2.0, H * 0.1, 0, over(tint(pal.a, 0.35), 0.2 + 0.15 * env), 0);
+  }
+
   // hit > 0: a big structure behind everything instead of drifting fog. Solid rays from the heart of the picture
   // (the ring if there is one), two tones, with a slow living twist; they turn faster and stand out more while the
   // pad is loud. They never jump with a beat: the whole background flashing is the cheapest effect there is.
-  rays(f, hz, env) {
+  rays(f, hz, env, tones = null) {
     const { r, W, H, t, pal } = f, c = this.c, L = f.layout.ring || { x: W / 2, y: H * 0.4 };
     const N = 18, span = TAU / N, Rm = Math.hypot(W, H) * 1.2, M = 10;
     const turn = t * 0.03 + (this.phase ? 0.35 * this.phase(t) : 0), twist = 0.12 + 0.08 * Math.sin(t * 0.21);
     // the lit rays are one tone up from the sky they lie on, in the main colour's deep tone; a loud pad parts the two
     // tones further. Opaque and flat: a faint see-through ray over near-black is just grey.
-    const cl = atLight(pal.a, 0.245 + 0.05 * env + 0.03 * f.I), base = deepBase(pal, 0.17);
+    const [cl, base] = tones || [atLight(pal.a, 0.245 + 0.05 * env + 0.03 * f.I), deepBase(pal, 0.17)];
     const at = (a, rad) => { const b = a + twist * Math.log(1 + rad / 120); return [L.x + Math.cos(b) * rad, L.y + Math.sin(b) * rad]; };
     for (let i = 0; i < N; i += 2) {
       const a0 = turn + i * span, a1 = a0 + span;
@@ -525,7 +569,7 @@ class Floor {
     r.setXf(f.xf(0.55));
     // 霓虹灯：黑亮的地面上一张灯管的网。近的粗、亮，远的细、暗（雾），不在地平线上糊成一条光带
     const S = H / 1080, fog = (z) => Math.exp(-(z - 1) / 7.5);
-    const fl = mixc(pal.bg, [0, 0, 0], 0.78), top = mixc(pal.bg, pal.a, 0.04);
+    const lt = f.layout.light, fl = lt ? tint(col, 0.45) : mixc(pal.bg, [0, 0, 0], 0.78), top = lt ? skyLow(pal) : mixc(pal.bg, pal.a, 0.04);
     r.quadPts(r.white, "alpha", [[-80, hz], [W + 80, hz], [W + 80, H + 80], [-80, H + 80]], [over(top, 1), over(top, 1), over(fl, 1), over(fl, 1)], 0);
     sunGhost(f, hz, K);
     const subK = c.wave ? F.hold(c.wave, t, 0.2) : 0;
@@ -579,7 +623,9 @@ class Floor {
   // a bass note lights a whole row that runs in from the horizon. Tiles cast no bloom (big lit areas read as flashes).
   tiles(f) {
     const { r, W, H, t, F, pal } = f, c = this.c, h = c.hit, hz = c.horizon * H, K = H - hz, K2 = W * 0.042;
-    const col = pc(f, c.color), dim = 0.25 + 0.75 * f.I, ink = mixc(pal.bg, [0, 0, 0], 0.7);
+    // 亮天下（f.layout.light）：浅色地砖、缝也浅，远处淡进天的浅色里，不往黑里收
+    const col = pc(f, c.color), dim = 0.25 + 0.75 * f.I, lt = f.layout.light, haze = lt ? skyLow(pal) : null;
+    const ink = lt ? tint(col, 0.3) : mixc(pal.bg, [0, 0, 0], 0.7);
     let rows = t * c.speed, sink = 0;
     if (c.kick) {
       const evs = F.events(c.kick), n = F.count(evs, t);
@@ -594,8 +640,8 @@ class Floor {
     const px = (xw, z) => W / 2 + (xw * K2) / z;
     const py = (z, xw) => hz + K / z - lift(z, xw) + (sink * 14) / (z * z);
     r.setXf(f.xf(0.55));
-    r.quadPts(r.white, "alpha", [[-80, hz], [W + 80, hz], [W + 80, H + 80], [-80, H + 80]], over(ink, 1), 0);
-    const off = rows % 1, base = Math.floor(rows), cols = c.cols, toneA = shade(col, 0.56), toneB = shade(col, 0.78);
+    r.quadPts(r.white, "alpha", [[-80, hz], [W + 80, hz], [W + 80, H + 80], [-80, H + 80]], lt ? [over(haze, 1), over(haze, 1), over(ink, 1), over(ink, 1)] : over(ink, 1), 0);
+    const off = rows % 1, base = Math.floor(rows), cols = c.cols, toneA = lt ? tint(col, 0.5) : shade(col, 0.56), toneB = lt ? tint(col, 0.68) : shade(col, 0.78);
     const lit = [];
     for (const e of F.between(this.pulses, t - 0.85, t)) { const a = (t - e.t) / 0.85; lit.push([c.far * (1 - a) + a, (0.4 + 0.6 * e.s) * (1 - a)]); }
     const hot = pc(f, c.pulseColor), inset = 0.09;
@@ -611,7 +657,7 @@ class Floor {
         if (glow > 0) cl = mixc(cl, hot, 0.6 * glow);
         const u0 = xi + inset, u1 = xi + 1 - inset, w0 = za + inset * (z1 - za), w1 = z1 - inset * (z1 - za);
         const quad = [[px(u0, w1), py(w1, u0)], [px(u1, w1), py(w1, u1)], [px(u1, w0), py(w0, u1)], [px(u0, w0), py(w0, u0)]];
-        r.quadPts(r.white, "alpha", quad, over(cl.map((v) => v * (0.5 + 0.5 * dim) * fade), 1), 0);
+        r.quadPts(r.white, "alpha", quad, over(lt ? mixc(haze, cl, (0.85 + 0.15 * dim) * fade) : cl.map((v) => v * (0.5 + 0.5 * dim) * fade), 1), 0);
       }
     }
     // the horizon: a solid band of the main colour, a thin hot line on top
@@ -693,7 +739,7 @@ class Floor {
     const { r, W, H, t, F, pal } = f, c = this.c, hz = c.horizon * H, K = H - hz, S = H / 1080;
     const col = pc(f, c.color), dim = 0.15 + 0.85 * f.I;
     r.setXf(f.xf(0.55));
-    const fl = mixc(pal.bg, [0, 0, 0], 0.78), top = mixc(pal.bg, pal.a, 0.04);
+    const lt = f.layout.light, fl = lt ? tint(col, 0.45) : mixc(pal.bg, [0, 0, 0], 0.78), top = lt ? skyLow(pal) : mixc(pal.bg, pal.a, 0.04);
     r.quadPts(r.white, "alpha", [[-80, hz], [W + 80, hz], [W + 80, H + 80], [-80, H + 80]], [over(top, 1), over(top, 1), over(fl, 1), over(fl, 1)], 0);
     sunGhost(f, hz, K);
     const kickP = c.kick ? Math.min(1.5, F.punch(c.kick, t, 0.09)) : 0, sp = c.kick ? clamp(kickSpring(F, c.kick, t), -0.45, 1.6) : 0;
@@ -2229,6 +2275,9 @@ class Lyrics {
         L.ts = best ? best.t : L.t;
       }
     } else for (const L of this.lines) L.ts = L.t;
+    // ends：{第几句（从 1 起）: 秒}，项目里给几句定死什么时候收（前奏里歌名卡要上来，上一句得先让开）；歌词文件不动
+    this.ends = new Map();
+    for (const [k, v] of Object.entries(this.c.ends || {})) if (this.lines[+k - 1] && +v > this.lines[+k - 1].ts) this.ends.set(+k - 1, +v);
     this.cache = new Map();
     this.r = ctx.r;
   }
@@ -2467,8 +2516,8 @@ class Lyrics {
   }
   visibleFor(idx) {
     const L = this.lines[idx], next = this.lines[idx + 1];
-    const est = 2.2 + 0.14 * L.text.length;
-    return next ? Math.min(next.ts - L.ts, Math.max(est, 1)) : est;
+    const est = 2.2 + 0.14 * L.text.length, v = next ? Math.min(next.ts - L.ts, Math.max(est, 1)) : est;
+    return this.ends.has(idx) ? Math.min(v, Math.max(0.3, this.ends.get(idx) - L.ts)) : v;
   }
   // fl：霓虹灯刚通电、快断电时那几下闪（powerFlick），平时 1
   drawLine(f, idx, x, y, s, alpha, heat, glowK, which, fl = 1) {
@@ -2957,7 +3006,857 @@ class Panel {
   }
 }
 
+// ---------------------------------------------------------------- figure: a cut-out character, one whole picture per pose
+// A set of poses (transparent pictures of any size, each with a foot anchor) and a timetable of cues: at a moment (seconds,
+// the n-th lyric line, or bar / beat) switch to a pose, put its feet somewhere, make it so tall, maybe mirrored, coming in
+// by dropping (弹), popping up from below (冒; `rise` sets from how far below, a share of the picture) or just there (无). Changes are hard cuts. While a cue holds, the picture
+// hops lightly on the kick (or on the beat when there's no kick track), leans slowly from side to side, may grow from one
+// size to another over the cue (a slow push-in), and a pose with a closed-eyes picture blinks now and then. A white edge
+// all round can be on, and a flat shadow under the feet. A cue with `steps` walks from x to x2 a step every so many
+// beats instead of gliding. Props (a gift, a party popper) are figures too, one block each. Everything is a function of
+// the time alone, like every other element.
+// A pose may carry other faces (`faces`: pictures the same size as the pose, only the eyes and mouth differ) and the block a
+// face timetable (`faces`: from a moment on, wear the face of that name), so a face changes in place without breaking a
+// cue's walk or push-in; a pose without that face keeps its own. A cue entering with 惊 starts like a startled jump and
+// then holds still, and a cue may pop a mark (a big "!") over the head while it lasts.
+// A cue may also get there quickly instead of over its whole length (`glide` seconds, eased; with a hop over the way and
+// a spin that lands upright), lean by a fixed angle (`rot`), hold still (`still`: no hop, no sway, no squash), or start
+// with a jolt backwards (顿). The block may squash and stretch the whole picture on every beat (`squash`). A block with an
+// `id` tells the blocks listed after it where it stands, so a torch or a mark can go along with it (`fig`).
+// A block with `ride` hangs on another one (a pair of floating gloves on a character without arms): its cues' x, y are a
+// point on that picture (shares of its width and height) and its heights shares of that picture's height; it goes along a
+// little late (`lag`) and bobs up and down by itself (`float`), leaning and mirrored with the one it hangs on. A cue with `under`
+// never gets above its spot (a finger that must stay below the nose) and only bobs downwards.
+const ENTER = { 弹: "drop", 冒: "pop", 无: "none", 惊: "startle", 顿: "recoil" };
+// 一条里快快挪到位（glide）用的几种缓法：out 先快后慢，in 先慢后快（往下掉），back 冲过一点再回，smooth 两头慢
+const EASE = { out: (x) => 1 - (1 - x) * (1 - x) * (1 - x), in: (x) => x * x, back: easeOutBack, smooth: smooth01, linear: (x) => x };
+class Figure {
+  constructor(c, ctx) {
+    this.c = Object.assign({ poses: {}, cues: [], blinks: [], blinkEvery: [2, 4], blinkDur: 0.1, seed: 1, kick: "", bounce: 0.012,
+      bpm: 0, beat0: 0, beats: 4, sway: 1.2, swayPeriod: 5, outline: true, outlineWidth: 6, depth: 0.85, shot: false,
+      shadow: 0, shadowSize: 0.42, shadowColor: FLAT_INK, stepHop: 0.018, faces: [], markFont: "", markColor: "c", markInk: "#14061c",
+      markSize: 0.11, squash: 0, squashDur: 0.3, boil: 0, boilRate: 4, ride: null }, c);
+    this.r = ctx.r;
+    const H = ctx.H, c0 = this.c;
+    this.poses = {};
+    for (const [name, p] of Object.entries(c0.poses || {})) {
+      const img = p && ctx.images[p.src];
+      if (!img) continue;
+      const shut = p.blinkSrc ? ctx.images[p.blinkSrc] : null;
+      const an = Array.isArray(p.anchor) ? p.anchor : null;   // 脚底锚点，图上的像素；没给取底边中点
+      const cz = p.crayon ?? c0.crayon;   // 转成蜡笔画的样子（crayon.js 的 crayonize；整块写了、单个姿势写 false 的不转）
+      if (cz) { this.poses[name] = this.crayonPose(p, img, shut, an, typeof cz === "object" ? cz : {}, ctx); continue; }
+      const tex = (im) => ctx.r.shared(im, "", () => ctx.r.texture(im, true));
+      this.poses[name] = { img, tex: tex(img), shut: shut ? tex(shut) : null, w: img.width, h: img.height,
+        ax: an ? an[0] : img.width / 2, ay: an ? an[1] : img.height, rims: new Map(), faces: {} };
+      // 别的脸：跟姿势图同尺寸、同锚点，只眼嘴不一样（[{name, src}]）
+      for (const fc of Array.isArray(p.faces) ? p.faces : []) {
+        const im = fc && fc.name && ctx.images[fc.src];
+        if (im) this.poses[name].faces[fc.name] = tex(im);
+      }
+    }
+    // 抖线（boil，1080p 上挪几像素，0 不抖）：线和边一秒换 boilRate 回地轻轻晃，眼睛那块（自己找蓝的，或者姿势上写 still）不动
+    if (c0.boil > 0) for (const [name, P] of Object.entries(this.poses)) P.still = (c0.poses[name] || {}).still || eyeSpots(ctx.images[c0.poses[name].src]);
+    const lines = ctx.lyrics || [], spb = c0.bpm > 0 ? 60 / c0.bpm : 0;
+    this.spb = spb;
+    const timeOf = (q) => {
+      if (typeof q.t === "number") return q.t;
+      if (typeof q.line === "number") { const l = lines[q.line - 1]; return l ? l.t + (q.off || 0) : null; }   // 第几句歌词（从 1 数）
+      if (typeof q.bar === "number" && spb) return c0.beat0 + ((q.bar - 1) * c0.beats + ((q.beat ?? 1) - 1)) * spb + (q.off || 0);   // 第几小节第几拍
+      return null;
+    };
+    this.cues = (c0.cues || []).map((q) => ({ ...q, at: timeOf(q) })).filter((q) => q.at != null).sort((a, b) => a.at - b.at);
+    this.cues.forEach((q, i) => { q.end = i + 1 < this.cues.length ? this.cues[i + 1].at : Math.max(q.at + 1, ctx.F.duration || 0); });
+    // 换脸时刻表：从这一刻起戴这张脸（姿势 faces 里同名的那张），到下一条为止；空名字 = 原来的脸
+    this.faceCues = (c0.faces || []).map((q) => ({ face: q.face || "", at: timeOf(q) })).filter((q) => q.at != null).sort((a, b) => a.at - b.at);
+    this.marks = new Map();
+    // 白边：照每个姿势在各条里画多大，按 1080 高上 outlineWidth 像素换成图上的像素、往外长（同一个姿势各种大小各一张）
+    if (c0.outline && c0.outlineWidth > 0) {
+      for (const q of this.cues) {
+        const P = this.poses[q.pose];
+        if (!P) continue;
+        for (const hh of [q.height ?? 0.9, q.height2 ?? q.height ?? 0.9]) {
+          const px = Math.max(1, Math.round((c0.outlineWidth * (H / 1080)) / ((hh * H) / P.h)));
+          if (!P.rims.has(px)) P.rims.set(px, this.rim(P.img, px));
+        }
+      }
+    }
+    // 眨眼：有闭眼图的姿势每隔 blinkEvery 秒（随机种子固定）闭 blinkDur 秒；blinks 里点名的秒也闭
+    const rng = (() => { let s = (c0.seed >>> 0) || 1; return () => { s = (s + 0x6d2b79f5) >>> 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x ^= x + Math.imul(x ^ (x >>> 7), 61 | x); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; })();
+    const [e0, e1] = Array.isArray(c0.blinkEvery) ? c0.blinkEvery : [2, 4], end = Math.max(ctx.F.duration || 0, ...this.cues.map((q) => q.at + 30));
+    const auto = [];
+    if (e1 > 0) for (let t = e0 + (e1 - e0) * rng(); t < end; t += e0 + (e1 - e0) * rng()) auto.push(t);
+    this.blinkAt = [...auto, ...(c0.blinks || [])].sort((a, b) => a - b);
+  }
+  // 一个姿势转成蜡笔画的样子：锚点跟着放大；闭眼图、别的脸照这张的眼睛范围留着不动
+  crayonPose(p, img, shut, an, o, ctx) {
+    const o1 = { ink: hexOf(FLAT_INK), seed: this.c.seed, ...o }, key = JSON.stringify(o1);
+    const T = ctx.r.shared(img, key, () => { const m = crayonize(img, o1); return Object.assign(ctx.r.texture(m.canvas, true), { made: m }); });
+    const M = T.made, k = M.scale, same = { ...o1, scale: k, eyes: M.eyes }, by = `${p.src} ${key}`;      // 闭眼图、别的脸照着哪张留眼睛的
+    const tex = (im) => ctx.r.shared(im, by, () => ctx.r.texture(crayonize(im, same).canvas, true)), faces = {};
+    for (const fc of Array.isArray(p.faces) ? p.faces : []) { const im = fc && fc.name && ctx.images[fc.src]; if (im) faces[fc.name] = tex(im); }
+    return { img: M.canvas, tex: T, shut: shut ? tex(shut) : null, w: M.canvas.width, h: M.canvas.height,
+      ax: an ? an[0] * k : M.canvas.width / 2, ay: an ? an[1] * k : M.canvas.height, rims: new Map(), faces };
+  }
+  // The picture's silhouette grown outward by px (image pixels) all round: the white edge, drawn under the picture.
+  rim(img, px) {
+    const pad = px + 2, cv = document.createElement("canvas"), o = document.createElement("canvas");
+    cv.width = img.width; cv.height = img.height;
+    const g = cv.getContext("2d"); g.drawImage(img, 0, 0); g.globalCompositeOperation = "source-in"; g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+    o.width = img.width + pad * 2; o.height = img.height + pad * 2;
+    const q = o.getContext("2d"), n = Math.max(16, Math.min(48, Math.round(px * 3)));
+    for (let k = 0; k < n; k++) q.drawImage(cv, pad + Math.cos((k / n) * TAU) * px, pad + Math.sin((k / n) * TAU) * px);
+    for (let k = 0; k < n; k++) q.drawImage(cv, pad + Math.cos((k / n) * TAU) * px * 0.5, pad + Math.sin((k / n) * TAU) * px * 0.5);
+    q.drawImage(cv, pad, pad);
+    return { tex: this.r.texture(o, true), gx: o.width / img.width, gy: o.height / img.height };
+  }
+  dispose() {
+    for (const P of Object.values(this.poses)) {
+      this.r.deleteTexture(P.tex); if (P.shut) this.r.deleteTexture(P.shut);
+      for (const x of P.rims.values()) this.r.deleteTexture(x.tex);
+      for (const x of Object.values(P.faces)) this.r.deleteTexture(x);
+    }
+    for (const g of this.marks.values()) { this.r.deleteTexture(g.sil); this.r.deleteTexture(g.fill); }
+  }
+  faceAt(t) {
+    const Q = this.faceCues;
+    let lo = 0, hi = Q.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (Q[m].at <= t) lo = m + 1; else hi = m; }
+    return lo ? Q[lo - 1].face : "";
+  }
+  // The mark over the head: one character, its face and its face grown by the dark edge, like a solid lyric's.
+  markGlyph(ch, size) {
+    const key = size + ch;
+    if (this.marks.has(key)) return this.marks.get(key);
+    const fontStr = `${size}px ${this.c.markFont ? `"${this.c.markFont}", ` : ""}"Microsoft YaHei", "PingFang SC", "Hiragino Sans", sans-serif`;
+    const g0 = document.createElement("canvas").getContext("2d");
+    g0.font = fontStr;
+    const adv = g0.measureText(ch).width, pad = Math.ceil(size * 0.2), w = Math.ceil(adv + pad * 2), h = Math.ceil(size * 1.12 + pad * 2);
+    const mk = (edge) => {
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      const q = cv.getContext("2d");
+      q.font = fontStr; q.textAlign = "center"; q.textBaseline = "middle"; q.lineJoin = "round"; q.fillStyle = "#fff";
+      if (edge) { q.lineWidth = size * 0.16; q.strokeStyle = "#fff"; q.strokeText(ch, w / 2, h / 2); }
+      q.fillText(ch, w / 2, h / 2);
+      return this.r.texture(cv, true);
+    };
+    const g = { w, h, sil: mk(true), fill: mk(false) };
+    this.marks.set(key, g);
+    return g;
+  }
+  // 头顶冒的记号：markAt 是图上的点（占图宽、高的几成，可以出图外），跟人一起挪、转、镜像；弹出来，这一条最后 0.1 秒缩掉
+  drawMark(f, q, P, X, Y, w, h, rot, mir, age) {
+    const { r, H } = f, c = this.c, left = q.end - q.at - age;
+    const [u, v] = Array.isArray(q.markAt) ? q.markAt : [0.5, -0.1];
+    const px = (u - P.ax / P.w) * w * (mir ? -1 : 1), py = (v - P.ay / P.h) * h, cs = Math.cos(rot), sn = Math.sin(rot);
+    const x = X + px * cs - py * sn, y = Y + px * sn + py * cs;
+    let sc = age < 0.15 ? easeOutBack(age / 0.15) : 1;
+    if (left < 0.1) sc *= smooth01(left / 0.1);
+    if (sc <= 0.01) return;
+    const size = Math.max(8, Math.round(c.markSize * H)), G = this.markGlyph(q.mark, size);
+    const tilt = (q.markTilt ?? 0.12) * (mir ? 1 : -1) + 0.3 * Math.exp(-age / 0.1) * Math.sin(age * 38);
+    const k = solidK(f), shadow = shade(pc(f, "a"), 0.42).map((x) => x * k), ink = hexOf(c.markInk), fill = flatCol(f, c.markColor), dd = size * 0.05 * sc;
+    r.quad(G.sil, "alpha", x + dd, y + dd * 1.15, G.w * sc, G.h * sc, tilt, over(shadow, 1), 0);
+    r.quad(G.sil, "alpha", x, y, G.w * sc, G.h * sc, tilt, over(ink, 1), 0);
+    r.quad(G.fill, "alpha", x, y, G.w * sc, G.h * sc, tilt, [fill[0], fill[1], fill[2], 1], 0.06);
+  }
+  cueAt(t) {
+    let lo = 0, hi = this.cues.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (this.cues[m].at <= t) lo = m + 1; else hi = m; }
+    return lo ? this.cues[lo - 1] : null;
+  }
+  shut(t) {
+    const B = this.blinkAt, d = this.c.blinkDur;
+    let lo = 0, hi = B.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (B[m] <= t) lo = m + 1; else hi = m; }
+    return lo > 0 && t < B[lo - 1] + d;
+  }
+  // 跟拍子轻弹：有底鼓轨跟它的起音，没有照拍速；每下一个 0.26 秒的小弧（先起后落），弧顶 1，平时 0
+  hop(F, t) {
+    const c = this.c, arc = (dt) => (dt >= 0 && dt < 0.26 ? Math.sin((Math.PI * dt) / 0.26) : 0);
+    if (c.kick && F.has(c.kick)) {
+      const e = F.between(F.events(c.kick, "onsets"), t - 0.26, t);
+      return e.length ? arc(t - e[e.length - 1].t) * Math.min(1, 0.55 + 0.6 * e[e.length - 1].s) : 0;
+    }
+    if (this.spb) return arc(((t - c.beat0) % this.spb + this.spb) % this.spb);
+    return 0;
+  }
+  // 离上一拍多久（秒）：有底鼓轨照它的起音，没有照拍速；都没有是 -1
+  beatAge(F, t) {
+    const c = this.c;
+    if (c.kick && F.has(c.kick)) {
+      const e = F.between(F.events(c.kick, "onsets"), t - 2, t);
+      return e.length ? t - e[e.length - 1].t : -1;
+    }
+    if (this.spb) return (((t - c.beat0 + 1e-6) % this.spb) + this.spb) % this.spb;
+    return -1;
+  }
+  // 挂在哪（ride）：挂着的那个人 lag 秒以前站在哪。刚换了一条、位置接不上的（切镜、刚冒出来）不往前一条里找
+  host(f, t) {
+    const G = f.figs && f.figs[this.c.ride.fig], now = G && G.stand(t);
+    if (!now) return null;
+    const t0 = now.q.at, t1 = t - (this.c.ride.lag ?? 0.07);
+    if (t1 >= t0) return G.stand(t1);
+    const a = G.stand(t0), b = G.stand(t0 - 1e-4);
+    return b && a.mir === b.mir && Math.abs(a.size / b.size - 1) < 0.05 && Math.hypot(a.cx - b.cx, a.cy - b.cy) < 0.03 * f.H ? G.stand(t1) : a;
+  }
+  // 这一刻站在哪，只看时间：哪一条、哪个姿势、图的中心 cx cy、宽高、转几度、左右翻；人不在是 null
+  stand(f, t) {
+    const q = this.cueAt(t), P = q && q.pose && !q.hide ? this.poses[q.pose] : null;
+    if (!P) return null;
+    const { W, H, F } = f, c = this.c, age = t - q.at, on = c.ride ? this.host(f, t) : null;
+    if (c.ride && !on) return null;
+    // 这一条走到哪（推近照它）：写了 glide 的在头几秒里照 ease 缓到位，没写的整条从头缓到尾
+    const gu = q.glide > 0 ? clamp(age / q.glide) : 1;
+    const k = q.glide > 0 ? (EASE[q.ease] || EASE.out)(gu) : smooth01(clamp(age / Math.max(0.01, q.end - q.at)));
+    const lerp = (a, b) => (b == null ? a : a + (b - a) * k);
+    let hh = lerp(q.height ?? 0.9, q.height2), X = lerp(q.x ?? 0.5, q.x2), Y = lerp(q.y ?? 1, q.y2), lift = 0;
+    if (on) {   // x、y 是那张图上的一点，大小是那张图的几成；自己上下浮（float 是那张图高的几成）
+      const top = q.under ? f.figs[c.ride.fig].stand(t).at(X, Y)[1] : -1e9, a = Math.sin(TAU * (t / (c.ride.period ?? 2.4) + (c.ride.phase ?? 0)));
+      hh *= on.size / H; [X, Y] = on.at(X, Y); Y = Math.max(Y, top);
+      if (!q.still) Y += (c.ride.float ?? 0.006) * on.size * (q.under ? 1 + a : a);
+    } else { X *= W; Y *= H; }
+    // 一拍一步（steps：几拍一步）：这一条里从 x 走到 x2，分成整数步，每步在拍头上 0.15 秒跨完、带一下小跳，中间站着不动
+    if (q.steps > 0 && this.spb && q.x2 != null) {
+      const len = q.steps * this.spb, n = Math.max(1, Math.round((q.end - q.at) / len)), x0 = q.x ?? 0.5;
+      const j = Math.min(n - 1, Math.floor(age / len + 1e-6)), v = clamp((age - j * len) / 0.15);
+      X = (x0 + ((q.x2 - x0) * (j + smooth01(v))) / n) * W;
+      lift = v < 1 ? Math.sin(Math.PI * v) : 0;
+    }
+    let h = hh * H, w = h * (P.w / P.h), sx = 1, sy = 1, dy = -c.stepHop * H * lift;
+    // 进场：弹 = 落下来，着地先压扁再拉长回弹（0.2 秒里做完）；冒 = 从下面冲上来、冲过头一点再落定（0.25 秒）
+    const en = ENTER[q.enter] || q.enter || "none";
+    if (en === "drop" && age < 0.2) {
+      const v = age / 0.2;
+      if (v < 0.35) { const a = v / 0.35; dy = -0.16 * H * (1 - a * a); sy = 1.06; sx = 0.96; }
+      else { const b = (v - 0.35) / 0.65, s = 0.2 * Math.sin(TAU * b) * (1 - b); sy = 1 - s; sx = 1 + 0.6 * s; }
+    } else if (en === "pop" && age < 0.25) {
+      const v = age / 0.25;
+      dy = (q.rise != null ? q.rise * H : 0.65 * h) * (1 - easeOutBack(v)); sy = 1 + 0.08 * (1 - v); sx = 1 - 0.04 * (1 - v);
+    } else if (en === "startle") {   // 惊：一下往上蹿（拉长）0.08 秒，再落成缩着肩的样子定住：高出 2.3%、扁一点，不弹不晃
+      const v1 = clamp(age / 0.08), v2 = smooth01(clamp((age - 0.08) / 0.14));
+      dy = -(0.035 * (1 - (1 - v1) * (1 - v1)) - 0.012 * v2) * H; sy = 1 + 0.05 * v1 - 0.075 * v2; sx = 1 - 0.03 * v1 + 0.045 * v2;
+    }
+    // 顿：一下往后缩小（离镜头远了），再弹回、略冲过一点；绕画面中心缩（近景脚在画外很远，绕脚缩脸会往下掉一大截）
+    let zk = 1;
+    if (en === "recoil" && age < 0.32) { const v = age / 0.32; zk = 1 - 0.09 * Math.cos(Math.PI * 1.5 * v) * (1 - v); }
+    // 快快挪过去时顺路一跳（jump：弧顶占画面高几成）
+    if (q.glide > 0 && q.jump && gu < 1) dy -= q.jump * H * Math.sin(Math.PI * gu);
+    const still = en === "startle" || !!q.still;
+    const hop = still ? 0 : this.hop(F, t);
+    dy -= c.bounce * H * hop; sy *= 1 + 0.012 * hop; sx *= 1 - 0.006 * hop;
+    // 每拍整张压扁、拉长再回来：拍头起 squashDur 秒，前半压、后半拉。竖着绕 pivot（画面高的几成）缩，没写的绕脚底，脚在画面下边
+    // 外面的绕画面下边（不然近景一压脸就往下掉一大截）；同一个镜头里跟着人的道具写一样的 pivot，压的时候跟着人走
+    let sq = 1;
+    if (c.squash > 0 && !still) {
+      const b = this.beatAge(F, t) / c.squashDur;
+      if (b >= 0 && b < 1) { const s = c.squash * Math.sin(TAU * b) * (1 - b); sq = 1 - s; sx *= 1 + 0.6 * s; }
+    }
+    w *= sx; h *= sy * sq;
+    let AY = Y + dy;
+    if (sq !== 1) { const pp = q.pivot ?? c.pivot, pv = pp != null ? pp * H : Math.min(AY, H); AY = pv + (AY - pv) * sq; }
+    if (zk !== 1) { X = W / 2 + (X - W / 2) * zk; AY = H / 2 + (AY - H / 2) * zk; w *= zk; h *= zk; }
+    // 左右镜像：这一条写了 mirror；写了 flipEvery（拍）的，从这条开头起每几拍换一回边
+    let mir = !!q.mirror !== !!(on && on.mir);
+    if (q.flipEvery > 0 && this.spb) mir = mir !== (Math.floor(age / (q.flipEvery * this.spb) + 1e-6) % 2 === 1);
+    // 歪着（rot 度，顺时针为正）、快快挪过去时转着（spin 圈，落定时正好转正）
+    const lean = ((q.rot || 0) * Math.PI) / 180 - (q.glide > 0 && q.spin ? q.spin * TAU * (1 - k) : 0);
+    // 被碰了一下（jolt：竖着压扁拉长几成，0.25 秒里抖没）、打个激灵（shiver：左右抖几度，抖两下停）
+    if (q.jolt && age < 0.25) { const s = q.jolt * Math.sin(age * 30) * (1 - age / 0.25); h *= 1 + s; w *= 1 - 0.5 * s; }
+    const quiver = q.shiver ? ((q.shiver * Math.PI) / 180) * Math.sin(age * 34) * Math.exp(-age / 0.16) : 0;
+    const rot = (on ? on.rot : 0) + (on && on.mir ? -1 : 1) * (quiver + lean) + Math.sin((TAU * (still ? q.at : t)) / Math.max(0.5, c.swayPeriod)) * (c.sway * Math.PI) / 180;
+    // 锚点（脚底）钉在 (X, AY)，转和缩都绕着它：图的中心 = 锚点 − 转过的（锚点到中心的反向）
+    const ox = (P.ax / P.w - 0.5) * w * (mir ? -1 : 1), oy = (P.ay / P.h - 0.5) * h, cs = Math.cos(rot), sn = Math.sin(rot);
+    const cx = X - (ox * cs - oy * sn), cy = AY - (ox * sn + oy * cs);
+    const at = (u, v) => { const dx = (u - 0.5) * w * (mir ? -1 : 1), dy = (v - 0.5) * h; return [cx + dx * cs - dy * sn, cy + dx * sn + dy * cs]; };
+    return { q, P, age, en, hh, size: hh * H * zk, X, AY, gy: lerp(q.y ?? 1, q.y2) * H, w, h, cx, cy, rot, mir, at };
+  }
+  draw(f) {
+    const S = this.stand(f, f.t);
+    if (!S) return;
+    const { r, H, t } = f, c = this.c, { q, P, age, en, hh, X, AY, w, h, cx, cy, rot, mir } = S, uv = mir ? [1, 0, 0, 1] : [0, 0, 1, 1];
+    // 写了 id 的，把这一刻摆在哪记给后面的块（手电筒、小记号跟着它走）：at(u, v) 是图上那一点在画面哪；stand(t) 是别的时刻站在哪
+    if (c.id) (f.figs ||= {})[c.id] = { h, mir, at: S.at, stand: (x) => this.stand(f, x) };
+    r.setXf(f.xf(c.shot ? 0.6 : c.depth));
+    // 脚下的影子：扁椭圆钉在地面上（这一条的 ground，没写就是脚底那条线），脚离地越高越小、越淡；冒上来那下跟着淡进来
+    if (c.shadow > 0) {
+      const gy = q.ground != null ? q.ground * H : S.gy, up = Math.max(0, gy - (AY)) / H;
+      let s = 1 / (1 + up * 9);
+      if (en === "pop") s *= smooth01(age / 0.25);
+      const sw = c.shadowSize * hh * H * (0.55 + 0.45 * s);
+      if (s > 0.01) r.quad(r.disc, "alpha", X, gy, sw, sw * 0.17, 0, over(hexOf(c.shadowColor), clamp(c.shadow) * s), 0);
+    }
+    if (c.outline && c.outlineWidth > 0) {
+      const px = Math.max(1, Math.round((c.outlineWidth * (H / 1080)) / ((hh * H) / P.h)));
+      const R = P.rims.get(px) || this.nearRim(P, px);
+      if (R) r.quad(R.tex, "alpha", cx, cy, w * R.gx, h * R.gy, rot, [1, 1, 1, 1], 0, uv);
+    }
+    // 换着别的脸时不眨眼（那张脸自己就是眨着、闭着的也有）
+    const face = P.faces[this.faceAt(t)];
+    const boil = c.boil > 0 ? { amp: (c.boil * (H / 1080) * P.h) / h, cell: (34 * (H / 1080) * P.h) / h, k: Math.floor(t * c.boilRate + 1e-6) % 5, still: P.still } : null;
+    if (boil) { r.flush(); r.boil = boil; }
+    r.quad(face || (P.shut && this.shut(t) ? P.shut : P.tex), "alpha", cx, cy, w, h, rot, [1, 1, 1, 1], 0, uv);
+    if (boil) { r.flush(); r.boil = null; }
+    if (q.mark) this.drawMark(f, q, P, X, AY, w, h, rot, mir, age);
+  }
+  // 推近时大小在两档之间，白边取最近的那张
+  nearRim(P, px) {
+    let best = null, bd = Infinity;
+    for (const [k, v] of P.rims) if (Math.abs(k - px) < bd) { bd = Math.abs(k - px); best = v; }
+    return best;
+  }
+}
+
+// ---------------------------------------------------------------- 平涂那一套：背景图、星星、彩纸、网点、纸纹
+// 跟剪纸人物搭的画法：实心平涂的形状，外面一圈深色描边、角是圆的；不发光、不渐变、不加色差（glow 一律 0）。
+// 颜色写 "#rrggbb" 或配色的槽（a、b、c、hi、bg）。
+const FLAT_INK = "#64251e";
+export const flatCol = (f, v) => (typeof v === "string" && v[0] === "#" ? hexOf(v) : pc(f, v || "a"));
+// 一个形状的两张白贴图，一样大：ink 是长出去（描边 + 磨圆）的整块、body 是只磨圆的那块。画的时候先贴 ink（染描边色）、再贴
+// body（染填充色），就是一圈描边的实心形状；颜色画的时候给，一张贴图什么颜色都能用。w、h 是形状在画面上多大（像素），
+// ink 描边、round 磨圆多少（画面像素）；path(q, s) 在 q 上按 s 倍把形状描成一条路径（框 0..w·s × 0..h·s）。贴图画成 2 倍大。
+function flatPair(r, w, h, ink, round, path) {
+  const s = 2, pad = Math.ceil((ink + round) * s) + 2, W = Math.ceil(w * s) + pad * 2, H = Math.ceil(h * s) + pad * 2;
+  const make = (grow) => {
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const q = cv.getContext("2d");
+    q.translate(pad, pad); q.lineJoin = "round"; q.lineCap = "round"; q.fillStyle = q.strokeStyle = "#fff";
+    path(q, s); q.fill();
+    if (grow > 0) { q.lineWidth = 2 * grow * s; q.stroke(); }
+    return r.texture(cv, true);
+  };
+  return { ink: make(ink + round), body: make(round), gw: W / (w * s), gh: H / (h * s) };
+}
+function drawFlat(r, P, x, y, w, h, rot, body, inkCol, a = 1) {
+  r.quad(P.ink, "alpha", x, y, w * P.gw, h * P.gh, rot, over(inkCol, a), 0);
+  r.quad(P.body, "alpha", x, y, w * P.gw, h * P.gh, rot, over(body, a), 0);
+}
+// 跟拍子的一下小弧：有轨跟它的起音，没有照拍速；回 [这一刻弧多高（0..1）, 这是第几下]
+export function beatArc(F, track, spb, beat0, t, dur = 0.26) {
+  const arc = (dt) => (dt >= 0 && dt < dur ? Math.sin((Math.PI * dt) / dur) : 0);
+  if (track && F.has(track)) {
+    const evs = F.events(track, "onsets"), n = F.count(evs, t);
+    return n ? [arc(t - evs[n - 1].t), n] : [0, 0];
+  }
+  if (spb > 0 && t >= beat0) { const n = Math.floor((t - beat0) / spb); return [arc(t - beat0 - n * spb), n + 1]; }
+  return [0, 0];
+}
+// 只在 from 到 to 之间（to 0 是到结尾）；到点硬切，不淡
+const within = (c, t) => t >= c.from && !(c.to > 0 && t >= c.to);
+
+// 背景图：一张画好的场景铺满画面（不留边），只在 from 到 to 之间。zoom→zoom2、画面中心对着图上哪点（cx、cy，图宽高的几成）
+// 再加 panX、panY，这一段里慢慢推、慢慢挪，挪到图边就停（不露边）。夜里：载入时把图压暗（dark）、往 tint 那个颜色偏
+// （tintAmount），亮又暖的地方（亮度过 keepFrom、红比蓝多过 warmFrom）和 spots 圈出来的地方（[x, y, 半径]，图宽、高、高的几成）
+// 按 keep 留回原色，像屋里亮着的灯、炉火。
+class Backdrop {
+  constructor(c, ctx) {
+    this.c = Object.assign({ from: 0, to: 0, zoom: 1, zoom2: null, cx: 0.5, cy: 0.5, panX: 0, panY: 0,
+      dark: 0, tint: "#3b4f9c", tintAmount: 0, keepFrom: 0.55, warmFrom: 0.3, keep: 1, spots: [], depth: 0.2,
+      twinkle: [], twinkleColor: "#ffd27a", twinkleRate: 2.5, twinkleAmount: 0.6, twinkleSize: 2, seed: 5 }, c);
+    const img = ctx.images[this.c.src];
+    this.ok = !!img;
+    this.r = ctx.r; this.dur = ctx.F.duration || 0;
+    if (!img) return;
+    this.iw = img.width; this.ih = img.height;
+    this.tex = ctx.r.texture(this.c.dark > 0 || this.c.tintAmount > 0 ? this.night(img) : img, true);
+  }
+  night(img) {
+    const c = this.c, w = img.width, h = img.height, cv = document.createElement("canvas");
+    cv.width = w; cv.height = h;
+    const g = cv.getContext("2d"); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, w, h), p = d.data, tc = hexOf(c.tint), tl = 0.299 * tc[0] + 0.587 * tc[1] + 0.114 * tc[2] || 1;
+    const dk = 1 - clamp(c.dark), ta = clamp(c.tintAmount), kp = clamp(c.keep), ramp = (x, a) => clamp((x - a) / 0.08);
+    const spots = (c.spots || []).map(([x, y, rr]) => [x * w, y * h, Math.max(1, rr * h)]);
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+      const R = p[i] / 255, G = p[i + 1] / 255, B = p[i + 2] / 255, L = 0.299 * R + 0.587 * G + 0.114 * B;
+      let m = ramp(L, c.keepFrom) * ramp(R - B, c.warmFrom);
+      for (const [sx, sy, sr] of spots) { const e = Math.hypot(x - sx, y - sy) / sr; if (e < 1) m = Math.max(m, clamp((1 - e) / 0.2)); }
+      m *= kp;
+      for (let k = 0; k < 3; k++) {
+        const v = p[i + k] / 255, nv = (v + ((L * tc[k]) / tl - v) * ta) * dk;
+        p[i + k] = Math.round(clamp(nv + (v - nv) * m) * 255);
+      }
+    }
+    g.putImageData(d, 0, 0);
+    return cv;
+  }
+  dispose() { if (this.ok) this.r.deleteTexture(this.tex); }
+  draw(f) {
+    const { r, W, H, t } = f, c = this.c;
+    if (!this.ok || !within(c, t)) return;
+    const end = c.to > 0 ? c.to : this.dur || c.from + 1, k = smooth01((t - c.from) / Math.max(0.01, end - c.from));
+    const z = c.zoom + ((c.zoom2 ?? c.zoom) - c.zoom) * k;
+    // 铺满再多 1%：镜头漂、轻转时不露边
+    const s = Math.max(W / this.iw, H / this.ih) * Math.max(1, z) * 1.01, hw = W / 2 / s, hh = H / 2 / s;
+    const px = clamp((c.cx + c.panX * k) * this.iw, hw, this.iw - hw), py = clamp((c.cy + c.panY * k) * this.ih, hh, this.ih - hh);
+    r.setXf(f.xf(c.depth));
+    r.quad(this.tex, "alpha", W / 2 + (this.iw / 2 - px) * s, H / 2 + (this.ih / 2 - py) * s, this.iw * s, this.ih * s, 0, [1, 1, 1, 1], 0);
+    // 灯闪：twinkle 圈的几颗灯（[x, y, 半径]，跟 spots 一样的写法）各自一会儿亮一会儿暗：每颗每 1/twinkleRate 秒抽一回亮不亮，
+    // 换的时候 0.1 秒过渡；亮的那颗盖一团暖色的软光（叠亮，twinkleSize 倍灯的半径）
+    if (c.twinkle && c.twinkle.length && c.twinkleAmount > 0) {
+      const col = hexOf(c.twinkleColor), rate = Math.max(0.1, c.twinkleRate);
+      c.twinkle.forEach(([x, y, rr], i) => {
+        const ph = t * rate + rnd(i * 31 + 7, c.seed) * 3, n = Math.floor(ph), on = (m) => (rnd(i * 977 + m * 13, c.seed + 1) < 0.55 ? 1 : 0.12);
+        const b = on(n - 1) + (on(n) - on(n - 1)) * smooth01((ph - n) / (0.1 * rate));
+        const d = Math.max(2, rr * this.ih * s * 2 * c.twinkleSize);
+        r.quad(r.dot, "add", W / 2 + (x * this.iw - px) * s, H / 2 + (y * this.ih - py) * s, d, d, 0, add(col, c.twinkleAmount * b), 0);
+      });
+    }
+  }
+}
+
+// 星星：胖乎乎的五角星，角是圆的。位置写在 stars 里（[{x, y, size, color, rot}]，x、y 画面的几成，size 占画面高的几成，rot 度），
+// 从 from 起一颗接一颗弹出来，跟一条轨（没给照拍速）原地一蹦一蹦，蹦的时候稍微转一点（相邻两颗往两边转）。
+// 没写 stars、写了 count 的照 STAR_SPOTS 排：左一颗右一颗、大小不一，中间空着给歌词；x、y 整把的中间，gap 左右离中间多远，size 放大几倍。
+// STAR_SPOTS：[往左右几个 gap, 往上下多少（画面高）, 多大, 歪几度]。只往后加，别改前面的：做好的项目照它排
+const STAR_SPOTS = [[-0.9, -0.2, 0.15, -10], [0.86, -0.22, 0.125, 12], [-0.7, 0.21, 0.095, 14], [0.68, 0.2, 0.115, -8], [-1.08, 0.08, 0.075, -4], [1.08, 0.02, 0.085, 16],
+  [-0.6, -0.31, 0.07, 8], [0.56, -0.33, 0.065, -14], [-1.08, 0.34, 0.09, 10], [1.06, 0.36, 0.08, 6], [-0.42, 0.36, 0.065, -12], [0.4, 0.38, 0.06, 4]];
+const STAR_COLORS = ["c", "a", "hi", "b"];
+class StarPop {
+  static LIGHT = ["stars", "count", "x", "y", "gap", "hop", "turn", "inkColor", "bpm", "beat0", "stagger"];
+  constructor(c, ctx) {
+    this.c = Object.assign({ stars: [], track: "", bpm: 0, beat0: 0, from: 0, to: 0, hop: 0.22, turn: 9, inner: 0.56, ink: 4,
+      inkColor: FLAT_INK, stagger: 0.06, depth: 0.85, count: 0, x: 0.5, y: 0.42, gap: 0.4, size: 1 }, c);
+    const c0 = this.c;
+    this.r = ctx.r; this.spb = c0.bpm > 0 ? 60 / c0.bpm : 0; this.S = ctx.H / 1080;
+    this.stars = c0.stars && c0.stars.length ? c0.stars : STAR_SPOTS.slice(0, c0.count).map(([a, b, z, rot], i) => ({ x: c0.x + a * c0.gap, y: c0.y + b, size: z * c0.size, rot, color: STAR_COLORS[i % 4] }));
+    if (!inherit(this, ctx, ["tex"])) this.tex = new Map();
+  }
+  shape(px) {   // 一颗 px 像素大的星的贴图（描边按画面像素算，大小不同的星各一张）
+    const key = Math.round(px);
+    if (!this.tex.has(key)) {
+      const ink = this.c.ink * this.S, round = Math.max(1, px * 0.07), R = px / 2 - round, ri = R * this.c.inner;
+      if (this.c.crayon) {
+        this.tex.set(key, new CrayonShape(this.r, { w: px, h: px, q: 2, g: 0.5 * this.S, ink: ink * 1.5, seed: 1 + this.tex.size, paint: (q, s) => {
+          q.beginPath();
+          for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = (i % 2 ? ri : R) * s; q[i ? "lineTo" : "moveTo"]((px / 2) * s + Math.cos(a) * rr, (px / 2) * s + Math.sin(a) * rr); }
+          q.closePath(); q.lineJoin = "round"; q.lineWidth = round * s; q.stroke(); q.fill();
+        } }));
+        return this.tex.get(key);
+      }
+      this.tex.set(key, flatPair(this.r, px, px, ink, round, (q, s) => {
+        q.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = (i % 2 ? ri : R) * s;
+          q[i ? "lineTo" : "moveTo"]((px / 2) * s + Math.cos(a) * rr, (px / 2) * s + Math.sin(a) * rr);
+        }
+        q.closePath();
+      }));
+    }
+    return this.tex.get(key);
+  }
+  dispose() { if (!this.lent) for (const P of this.tex.values()) { if (P.dispose) P.dispose(); else { this.r.deleteTexture(P.ink); this.r.deleteTexture(P.body); } } }
+  draw(f) {
+    const { r, W, H, t, F } = f, c = this.c;
+    if (!within(c, t)) return;
+    const [arc, n] = beatArc(F, c.track, this.spb, c.beat0, t), ink = flatCol(f, c.inkColor);
+    r.setXf(f.xf(c.depth));
+    this.stars.forEach((s, i) => {
+      const age = t - c.from - i * c.stagger;
+      if (age < 0) return;
+      const px = (s.size ?? 0.08) * H, grow = easeOutBack(clamp(age / 0.25)), side = (i + n) % 2 ? 1 : -1;
+      const rot = (((s.rot ?? 0) + side * c.turn * arc) * Math.PI) / 180, sz = px * grow;
+      if (sz < 1) return;
+      const P = this.shape(px), x = (s.x ?? 0.5) * W, y = (s.y ?? 0.5) * H - c.hop * px * arc, col = flatCol(f, s.color || "c");
+      if (P.draw) P.draw(boilAt(t, i), x, y, sz, sz * (1 + 0.05 * arc), rot, col, ink);
+      else drawFlat(r, P, x, y, sz, sz * (1 + 0.05 * arc), rot, col, ink);
+    });
+  }
+}
+
+// 彩纸：从几个口（emitters：[{x, y, angle, spread}]，画面的几成，角度：0 朝右、-90 朝上，spread 散开多少度）往外喷。from 那一下
+// 和那条轨（拉炮）的每一下喷一大把（big 片、ribbons 条卷彩带），之后每拍补一小把（small 片）。小方纸片带阻力飞出去、慢慢落，
+// 一边飘一边转、翻面（翻到侧面就成一条细线）；彩带是一条卷着的带子，跟着自己的路线拖在后面。到 to 收掉。种子固定。
+// toward 开着是朝镜头喷：每片出手时在口上、远而小，往四面炸开的同时往镜头飞（越来越近、越来越大，最近到 near），近的盖在
+// 远的上面，飞到停下再跟平时一样飘着落。
+// showFrom（只写在项目文件里）：这一份从几秒起才画，还是 from 那一下喷的。同一把彩纸拆成两份、只差 showFrom、to 和
+// ribbons，就能切点前画在人前面、切点后接着落在人后面（纸片和彩带各用一套种子，ribbons 改成 0 纸片照样接得上）。
+// 没写 emitters、写了 x（和 y）的是左右一边一个口：左边那个在 x、右边那个对称，都朝中间上方喷（x 是 0.5 就一个口）；从 0 秒起的开头不喷。
+// track 写 "@sections" 是每段开头喷；rest：离上一大把至少隔几秒。
+class Confetti {
+  constructor(c, ctx) {
+    this.c = Object.assign({ emitters: [], track: "", bpm: 0, beat0: 0, from: 0, to: 0, big: 36, small: 5, ribbons: 3, ribbonWidth: 14, speed: 3,
+      fall: 0.16, drag: 0.32, size: 24, colors: ["a", "b", "c", "hi"], ink: 3, inkColor: FLAT_INK, life: 4, seed: 7, depth: 0.85,
+      toward: 0, near: 0.08, zTau: 0.22, ribbonLife: 0.6, showFrom: 0, x: null, y: 1.02, spread: 46, rest: 0 }, c);
+    const c0 = this.c, own = (c0.emitters || []).length > 0;
+    this.mouths = own ? c0.emitters : c0.x == null ? [] : (Math.abs(c0.x - 0.5) < 0.02 ? [0.5] : [c0.x, 1 - c0.x]).map((x) => ({ x, y: c0.y, spread: c0.toward ? 360 : c0.spread,
+      angle: (Math.atan2((c0.y > 0.3 ? -0.95 : 0.35) * ctx.H, (0.5 - x) * ctx.W) * 180) / Math.PI }));
+    this.F = ctx.F; this.own = own; this.cuts = c0.track === CUTS ? ctx.cuts : null;
+    this.resolve();
+    this.r = ctx.r; this.S = ctx.H / 1080;
+    const px = c0.size * this.S, round = Math.max(1, px * 0.12);
+    this.piece = flatPair(ctx.r, px, px, c0.ink * this.S, round, (q, s) => { q.beginPath(); q.rect(round * s, round * s, (px - 2 * round) * s, (px - 2 * round) * s); });
+  }
+  // 几点喷：大把、小把
+  resolve() {
+    const c = this.c, spb = c.bpm > 0 ? 60 / c.bpm : 0, end = c.to > 0 ? c.to : this.F.duration || c.from + 30, big = this.own || c.from > 0 ? [c.from] : [];
+    const ts = this.cuts ? (this.seen = this.cuts()) : c.track ? this.F.events(c.track, "onsets").map((e) => e.t) : [];
+    for (const t of ts) if ((!big.length || (t > c.from + 0.05 && !(c.rest > 0 && t - big[big.length - 1] < c.rest))) && t >= c.from && t < end) big.push(t);
+    this.bursts = big.map((t) => ({ t, big: true }));
+    if (spb) for (let k = Math.ceil((c.from - c.beat0) / spb + 1e-6); c.beat0 + k * spb < end; k++) {
+      const bt = c.beat0 + k * spb;
+      if (bt > c.from && !big.some((b) => Math.abs(b - bt) < 0.08)) this.bursts.push({ t: bt, big: false });
+    }
+    this.bursts.sort((a, b) => a.t - b.t);
+  }
+  dispose() { this.r.deleteTexture(this.piece.ink); this.r.deleteTexture(this.piece.body); }
+  // 一片在出手后 a 秒的位置：带线性阻力（τ = drag）的抛出去，终速往下 fall（画面高 / 秒），再加左右飘
+  fly(ex, ey, vx, vy, a, tau, fall, sw, H) {
+    const E = tau * (1 - Math.exp(-a / tau));
+    return [ex + vx * E + sw[0] * Math.min(1, a / 0.6) * Math.sin(sw[1] * a + sw[2]), ey + vy * E + fall * H * (a - E)];
+  }
+  // 朝镜头那种：一片出手后 a 秒在画面上的位置和放大倍数。离镜头的远近从 1 缓到 zn（τ = zTau），横着的位移带阻力（同 fly），
+  // 除以远近就是画面上离口多远、多大；往下落、左右飘照画面算，不跟远近缩放
+  flyToward(ex, ey, vx, vy, a, zn, sw, fall, H) {
+    const c = this.c, tau = c.drag, E = tau * (1 - Math.exp(-a / tau)), z = zn + (1 - zn) * Math.exp(-a / c.zTau);
+    return [ex + (vx * E) / z + sw[0] * Math.min(1, a / 0.6) * Math.sin(sw[1] * a + sw[2]), ey + (vy * E) / z + fall * H * Math.max(0, a - E), 1 / z];
+  }
+  draw(f) {
+    const { r, W, H, t } = f, c = this.c;
+    if (!within(c, t) || t < c.showFrom) return;
+    if (this.cuts && this.cuts() !== this.seen) this.resolve();
+    const cols = (c.colors && c.colors.length ? c.colors : ["a"]).map((v) => flatCol(f, v)), ink = flatCol(f, c.inkColor), S = this.S;
+    r.setXf(f.xf(c.depth));
+    if (c.toward) { this.drawToward(f, cols, ink); return; }
+    const ribbons = [];
+    this.bursts.forEach((b, bi) => {
+      const a = t - b.t;
+      if (a < 0 || a > c.life) return;
+      this.mouths.forEach((e, ei) => {
+        const ex = (e.x ?? 0.5) * W, ey = (e.y ?? 0.9) * H, base = ((e.angle ?? -90) * Math.PI) / 180, spread = ((e.spread ?? 40) * Math.PI) / 180;
+        const R = (j, k) => rnd(bi * 100003 + ei * 10007 + j * 53 + k, c.seed);
+        const count = b.big ? c.big : c.small;
+        for (let j = 0; j < count; j++) {
+          const ang = base + (R(j, 0) - 0.5) * spread, sp = c.speed * H * (b.big ? 0.45 + 0.55 * R(j, 1) : 0.3 + 0.3 * R(j, 1));
+          const sw = [(0.008 + 0.02 * R(j, 2)) * H, 5 + 8 * R(j, 3), R(j, 4) * TAU];
+          const [x, y] = this.fly(ex, ey, Math.cos(ang) * sp, Math.sin(ang) * sp, a, c.drag, c.fall * (0.8 + 0.4 * R(j, 5)), sw, H);
+          if (y > H + 40 * S || x < -40 * S || x > W + 40 * S) continue;
+          const sz = c.size * S * (0.75 + 0.5 * R(j, 6)), asp = 0.75 + 0.5 * R(j, 7);
+          const rot = R(j, 8) * TAU + (R(j, 9) - 0.5) * 10 * a, flip = Math.max(0.14, Math.abs(Math.cos((3 + 6 * R(j, 10)) * a + R(j, 11) * TAU)));
+          const grow = clamp(a / 0.06);
+          drawFlat(r, this.piece, x, y, sz * flip * grow, sz * asp * grow, rot, cols[Math.floor(R(j, 12) * cols.length) % cols.length], ink);
+        }
+        if (b.big) for (let j = 0; j < c.ribbons; j++) ribbons.push({ ex, ey, base, spread, a, R: (k) => rnd(bi * 100003 + ei * 10007 + j * 53 + k, c.seed + 101) });
+      });
+    });
+    // 卷彩带：沿自己的路线往回取一串点（越往后越早），再往两边卷；先画深色粗线、再画彩色细线
+    for (const q of ribbons) {
+      const ang = q.base + (q.R(0) - 0.5) * q.spread * 0.8, sp = c.speed * H * (0.55 + 0.35 * q.R(1)), vx = Math.cos(ang) * sp, vy = Math.sin(ang) * sp;
+      const tau = c.drag * 0.8, fall = c.fall * 0.7, sw = [0.012 * H, 3 + 3 * q.R(2), q.R(3) * TAU], curl = (0.018 + 0.012 * q.R(4)) * H, ph = q.R(5) * TAU;
+      const pts = [];
+      for (let k = 0; k <= 24; k++) {
+        const a = q.a - k * 0.01;
+        if (a <= 0) break;
+        const [x, y] = this.fly(q.ex, q.ey, vx, vy, a, tau, fall, sw, H), [x1, y1] = this.fly(q.ex, q.ey, vx, vy, a + 0.01, tau, fall, sw, H);
+        const L = Math.hypot(x1 - x, y1 - y) || 1, cw = curl * Math.sin(k * 0.28 + ph + q.a * 3);
+        pts.push([x - ((y1 - y) / L) * cw, y + ((x1 - x) / L) * cw]);
+      }
+      if (pts.length < 3) continue;
+      const w = c.ribbonWidth * S, col = cols[Math.floor(q.R(6) * cols.length) % cols.length];
+      r.line(pts, w + 2 * c.ink * S, over(ink, 1), 0, "alpha", null, r.band);
+      r.line(pts, w, over(col, 1), 0, "alpha", null, r.band);
+    }
+  }
+  // 朝镜头喷：口默认往四面（spread 360）。纸片、彩带一起按远近排，远的先画；在口上是 0.4 倍大，飞到最近时放大到 1/near 倍
+  drawToward(f, cols, ink) {
+    const { r, W, H, t } = f, c = this.c, S = this.S, items = [];
+    this.bursts.forEach((b, bi) => {
+      const a = t - b.t;
+      if (a < 0 || a > c.life) return;
+      this.mouths.forEach((e, ei) => {
+        const ex = (e.x ?? 0.5) * W, ey = (e.y ?? 0.5) * H, base = ((e.angle ?? -90) * Math.PI) / 180, spread = ((e.spread ?? 360) * Math.PI) / 180;
+        const R = (j, k) => rnd(bi * 100003 + ei * 10007 + j * 53 + k, c.seed);
+        const count = b.big ? c.big : c.small;
+        for (let j = 0; j < count; j++) {
+          const ang = base + (R(j, 0) - 0.5) * spread, sp = c.speed * H * (0.06 + 0.3 * R(j, 1)), zn = c.near + (0.75 - c.near) * pw(R(j, 13), 1.4);
+          const sw = [(0.008 + 0.02 * R(j, 2)) * H, 5 + 8 * R(j, 3), R(j, 4) * TAU];
+          const [x, y, m] = this.flyToward(ex, ey, Math.cos(ang) * sp, Math.sin(ang) * sp, a, zn, sw, c.fall * (0.8 + 0.4 * R(j, 5)), H);
+          const sz = c.size * S * (0.75 + 0.5 * R(j, 6)) * 0.4 * m, asp = 0.75 + 0.5 * R(j, 7);
+          if (y - sz > H || y + sz < 0 || x + sz < 0 || x - sz > W) continue;
+          const rot = R(j, 8) * TAU + (R(j, 9) - 0.5) * 10 * a, flip = Math.max(0.14, Math.abs(Math.cos((3 + 6 * R(j, 10)) * a + R(j, 11) * TAU)));
+          const grow = clamp(a / 0.04);
+          items.push({ m, x, y, w: sz * flip * grow, h: sz * asp * grow, rot, col: cols[Math.floor(R(j, 12) * cols.length) % cols.length] });
+        }
+        if (!b.big || a > c.ribbonLife) return;
+        for (let j = 0; j < c.ribbons; j++) {   // 卷彩带：沿自己的路线往回取点，每个点照它那一刻的远近放大，往两边卷；ribbonLife 秒后飞过镜头不画
+          const Q = (k) => rnd(bi * 100003 + ei * 10007 + j * 53 + k, c.seed + 101);
+          const ang = base + (Q(0) - 0.5) * spread, sp = c.speed * H * (0.12 + 0.25 * Q(1)), zn = c.near + (0.6 - c.near) * Q(7);
+          const vx = Math.cos(ang) * sp, vy = Math.sin(ang) * sp, sw = [0.012 * H, 3 + 3 * Q(2), Q(3) * TAU], curl = (0.01 + 0.008 * Q(4)) * H, ph = Q(5) * TAU;
+          const pts = [];
+          let m0 = 0;
+          for (let k = 0; k <= 24; k++) {
+            const aa = a - k * 0.006;
+            if (aa <= 0) break;
+            const [x, y, m] = this.flyToward(ex, ey, vx, vy, aa, zn, sw, c.fall * 0.7, H), [x1, y1] = this.flyToward(ex, ey, vx, vy, aa + 0.01, zn, sw, c.fall * 0.7, H);
+            if (!k) m0 = m;
+            const L = Math.hypot(x1 - x, y1 - y) || 1, cw = curl * m * Math.sin(k * 0.6 + ph + aa * 3);
+            pts.push([x - ((y1 - y) / L) * cw, y + ((x1 - x) / L) * cw]);
+          }
+          if (pts.length >= 3) items.push({ m: m0, pts, w: c.ribbonWidth * S * 0.4 * m0, col: cols[Math.floor(Q(6) * cols.length) % cols.length] });
+        }
+      });
+    });
+    items.sort((p, q) => p.m - q.m);
+    for (const it of items) {
+      if (it.pts) {
+        r.line(it.pts, it.w + 2 * c.ink * S, over(ink, 1), 0, "alpha", null, r.band);
+        r.line(it.pts, it.w, over(it.col, 1), 0, "alpha", null, r.band);
+      } else drawFlat(r, this.piece, it.x, it.y, it.w, it.h, it.rot, it.col, ink);
+    }
+  }
+}
+
+// 网点：圆点排成网格（隔行错开半格），从一个角（corner：tl、tr、bl、br，几个角用逗号隔开）往里由大到小，过了 reach（画面对角线
+// 的几成）就没了。颜色比这段的底色深一档（darker），也能直接给；跟一条轨（没给照拍速）轻轻一胀（swell）。
+class Halftone {
+  constructor(c, ctx) {
+    this.c = Object.assign({ corner: "tl", spacing: 30, size: 0.82, reach: 0.6, color: "", darker: 0.12, track: "", bpm: 0, beat0: 0,
+      swell: 0.12, from: 0, to: 0, depth: 0 }, c);
+    this.spb = this.c.bpm > 0 ? 60 / this.c.bpm : 0;
+  }
+  draw(f) {
+    const { r, W, H, t, F, pal } = f, c = this.c;
+    if (!within(c, t)) return;
+    const col = c.color ? flatCol(f, c.color) : shade(pal.bg, c.darker), sp = c.spacing * (H / 1080), L = c.reach * Math.hypot(W, H);
+    const [arc] = beatArc(F, c.track, this.spb, c.beat0, t), grow = 1 + c.swell * arc, dmax = sp * c.size;
+    r.setXf(f.xf(c.depth));
+    for (const k of String(c.corner).split(",").map((s) => s.trim())) {
+      const ox = k.includes("r") ? W : 0, oy = k.includes("b") ? H : 0, sx = ox ? -1 : 1, sy = oy ? -1 : 1;
+      for (let j = 0; j * sp * 0.866 < L; j++) {
+        const y = oy + sy * j * sp * 0.866;
+        if (y < -sp || y > H + sp) break;
+        for (let i = 0; i * sp < L; i++) {
+          const x = ox + sx * (i + (j % 2) * 0.5) * sp;
+          if (x < -sp || x > W + sp) break;
+          const e = 1 - Math.hypot(x - ox, y - oy) / L;
+          if (e <= 0) break;
+          const d = dmax * e * grow;
+          if (d > 0.8) r.quad(r.disc, "alpha", x, y, d, d, 0, over(col, 1), 0);
+        }
+      }
+    }
+  }
+}
+
+// 纸纹：代码生成的一层很淡的纸（大片的深浅、横竖的纤维、细颗粒），整屏盖上，不跟镜头动。暗的地方往 dark 那个颜色、亮的地方往
+// light，amount 多浓。放在谁前面就盖住谁：本身带纸纹的图（剪纸人物）放在它后面画，别盖两遍。种子固定，每帧一样。
+class Paper {
+  static LIGHT = ["amount"];
+  constructor(c, ctx) {
+    this.c = Object.assign({ amount: 0.2, blotch: 0.6, fiber: 0.5, grain: 0.6, dark: FLAT_INK, light: "#ffffff", seed: 3, from: 0, to: 0 }, c);
+    this.r = ctx.r;
+    if (!inherit(this, ctx, ["tex"])) this.tex = ctx.r.texture(this.make(ctx.W, ctx.H), false);
+  }
+  make(W, H) {
+    const c = this.c, cv = document.createElement("canvas");
+    cv.width = W; cv.height = H;
+    const g = cv.getContext("2d"), d = g.createImageData(W, H), p = d.data, S = H / 1080;
+    // 一层值噪声：格子上随机，中间平滑插；sx、sy 一格多少像素（横竖不一样就是纤维）
+    const layer = (sx, sy, salt) => {
+      const gw = Math.ceil(W / sx) + 2, gh = Math.ceil(H / sy) + 2, v = new Float32Array(gw * gh);
+      for (let i = 0; i < v.length; i++) v[i] = rnd(i * 13 + salt, c.seed) * 2 - 1;
+      return (x, y) => {
+        const fx = x / sx, fy = y / sy, ix = Math.floor(fx), iy = Math.floor(fy), u = fx - ix, w = fy - iy;
+        const a = (u * u * (3 - 2 * u)), b = (w * w * (3 - 2 * w)), o = iy * gw + ix;
+        const top = v[o] + (v[o + 1] - v[o]) * a, bot = v[o + gw] + (v[o + gw + 1] - v[o + gw]) * a;
+        return top + (bot - top) * b;
+      };
+    };
+    const big1 = layer(260 * S, 260 * S, 1), big2 = layer(90 * S, 90 * S, 2), fh = layer(70 * S, 2.2 * S, 3), fv = layer(2.2 * S, 70 * S, 4);
+    const dk = hexOf(c.dark), lt = hexOf(c.light);
+    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i += 4) {
+      const fib = fh(x, y), fib2 = fv(x, y);
+      let v = c.blotch * (0.65 * big1(x, y) + 0.35 * big2(x, y)) + c.fiber * 0.55 * (fib * fib * fib + fib2 * fib2 * fib2) + c.grain * (rnd(i, c.seed + 9) - 0.5);
+      v = clamp(v, -1, 1);
+      const C = v < 0 ? dk : lt;
+      p[i] = C[0] * 255; p[i + 1] = C[1] * 255; p[i + 2] = C[2] * 255; p[i + 3] = Math.abs(v) * 255;
+    }
+    g.putImageData(d, 0, 0);
+    return cv;
+  }
+  dispose() { if (!this.lent) this.r.deleteTexture(this.tex); }
+  draw(f) {
+    const { r, W, H, t } = f, c = this.c;
+    if (!within(c, t) || c.amount <= 0) return;
+    const a = clamp(c.amount);
+    r.setXf(null);
+    r.quad(this.tex, "alpha", W / 2, H / 2, W, H, 0, [a, a, a, a], 0);
+  }
+}
+
+// 大字：代码写的字，一块一块蹦出来，跟剪纸人物、平涂那一套搭。items 一条是一组字：
+//   text：字符串按字拆成一块一块，写成数组就是自己分的块（「ねぇ」「ねぇ」）；at：每块几秒蹦出来，一个数是全组一起，数组一块一个，
+//   只给一个数又写了 step 的每块晚 step 秒；to：到点硬切（不写是一直在）；x、y：这组的中心（画面的几成）；size：字高占画面高；
+//   layout：row 横排、col 竖排、arc 排成弧（arc 写弧的半径，占画面高：正的中间拱起来，负的往下兜）；gap：字和字之间再空多少（字高的
+//   几成，负的挤）；rot：整组歪几度；tilt：每块随机再歪几度；color 字面、edge 描边、outer 描边外面再一圈（都写 #rrggbb 或配色的槽，
+//   outer 不写就没有）、edgeWidth、outerWidth（占字高几成）；shadow：往右下错开一点的影子的颜色（false 不要）；still：不蹦、不跟拍子
+//   胀（角上的标签）；enter: "slam" 是砸下来（头一帧就到位、大四分之一，三帧缩回去），不写是蹦出来；font：换字体。整块写 crayon: true 是蜡笔手感（毛边、网格布的浅纹，线一直轻轻抖）。bubble：{color, edge, pad, below, tip: [x, y]} 给这组（横排）垫一个气泡，tip 是尾巴尖在画面上哪，below 往下多留几个字高（底下再摆一行译文）；气泡
+//   在第一块字出来时从尾巴尖那头弹出来。蹦：每块 pop 秒里弹大（冲过一点再回）、晃两下；之后跟一条轨（没给照 bpm）一下下胀 pulse。
+class Words {
+  constructor(c, ctx) {
+    this.c = Object.assign({ items: [], font: "", track: "", bpm: 0, beat0: 0, pulse: 0.05, pop: 0.16, edgeWidth: 0.16, outerWidth: 0.1,
+      tilt: 6, depth: 0.85, seed: 3 }, c);
+    this.r = ctx.r; this.S = ctx.H / 1080; this.spb = this.c.bpm > 0 ? 60 / this.c.bpm : 0;
+    this.glyphs = new Map(); this.bubbles = new Map();
+    this.measure = document.createElement("canvas").getContext("2d");
+  }
+  dispose() {
+    for (const g of this.glyphs.values()) for (const L of g.v || [g]) for (const x of [L.fill, L.sil, L.out, L.weave]) if (x) this.r.deleteTexture(x);
+    for (const b of this.bubbles.values()) { if (b.P.dispose) b.P.dispose(); else { this.r.deleteTexture(b.P.ink); this.r.deleteTexture(b.P.body); } }
+  }
+  fontStr(px, font) { return `${px}px ${font ? `"${font}", ` : ""}"Microsoft YaHei", "PingFang SC", "Hiragino Sans", sans-serif`; }
+  // 一块字的贴图：字面、长出 edge 的剪影、再长出 outer 的剪影，都是白的，画的时候染色
+  // bite：[[x, y, r], …]，字框（每边占字高的几成，原点在字正中）上咬掉的几口，描边跟着缺口走（只有蜡笔手感的字有）
+  glyph(s, px, font, ew, ow, bite = null) {
+    const key = [px, font, ew, ow, s, bite ? JSON.stringify(bite) : ""].join("|");
+    if (this.glyphs.has(key)) return this.glyphs.get(key);
+    const fs = this.fontStr(px, font), g0 = this.measure;
+    g0.font = fs;
+    const adv = g0.measureText(s).width, pad = Math.ceil(px * (ew + ow) * 0.6 + px * 0.1), w = Math.ceil(adv + pad * 2), h = Math.ceil(px * 1.2 + pad * 2);
+    const mk = (grow) => {
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      const q = cv.getContext("2d");
+      q.font = fs; q.textAlign = "center"; q.textBaseline = "middle"; q.lineJoin = "round"; q.fillStyle = q.strokeStyle = "#fff";
+      if (grow > 0) { q.lineWidth = px * grow; q.strokeText(s, w / 2, h / 2); }
+      q.fillText(s, w / 2, h / 2);
+      return this.r.texture(cv, true);
+    };
+    let g;
+    if (this.c.crayon) {   // 蜡笔手感：三张毛边不一样的，draw 里照时刻挑一张；字小的手感跟着细一点
+      const px1 = px / (this.S * (this.c.crayonSize || 420)), gr = 0.7 * this.S * clamp(0.45 + 0.55 * px1, 0.45, 1.1);
+      const V = bakeGlyph({ w, h, edge: (px * ew) / 2, outer: ow > 0 ? (px * (ew + ow)) / 2 : 0, g: gr, seed: 1 + (this.glyphs.size % 23), paint: (q) => { q.font = fs; q.textAlign = "center"; q.textBaseline = "middle"; q.fillText(s, w / 2, h / 2);
+        if (bite) { q.globalCompositeOperation = "destination-out"; for (const [x, y, z] of bite) { q.beginPath(); q.arc(w / 2 + x * px, h / 2 + y * px, z * px, 0, TAU); q.fill(); } q.globalCompositeOperation = "source-over"; } } });
+      g = { w, h, adv, v: V.map((L) => Object.fromEntries(Object.entries(L).map(([k, a]) => [k, a ? this.r.mask(a, w, h, true) : null]))) };
+      Object.assign(g, g.v[0]);
+    } else g = { w, h, adv, fill: mk(0), sil: mk(ew), out: ow > 0 ? mk(ew + ow) : null };
+    this.glyphs.set(key, g);
+    return g;
+  }
+  // 一组字摆在哪：每块的中心（画面像素）、歪几度、几秒出来；横排的外框（垫气泡用）
+  layout(it, ii, W, H) {
+    const c = this.c, px = Math.max(8, Math.round((it.size ?? 0.12) * H)), font = it.font || c.font;
+    const ew = it.edgeWidth ?? c.edgeWidth, ow = it.outer ? it.outerWidth ?? c.outerWidth : 0;
+    const units = Array.isArray(it.text) ? it.text.map(String) : Array.from(String(it.text ?? ""));
+    const at0 = Array.isArray(it.at) ? it.at : null, base = at0 ? at0[0] : +it.at || 0;
+    const G = units.map((s, i) => this.glyph(s, px, font, ew, ow, it.bite && i === 0 ? it.bite : null)), gap = (it.gap ?? 0.02) * px, mode = it.layout || "row";
+    const adv = G.map((g, i) => (mode === "col" ? px * 1.05 : g.adv) + (i < G.length - 1 ? gap : 0)), L = adv.reduce((a, b) => a + b, 0);
+    const cx = (it.x ?? 0.5) * W, cy = (it.y ?? 0.5) * H, rot0 = ((it.rot || 0) * Math.PI) / 180, cs = Math.cos(rot0), sn = Math.sin(rot0);
+    let s = -L / 2;
+    const out = units.map((u, i) => {
+      const d = s + (adv[i] - (i < G.length - 1 ? gap : 0)) / 2;
+      s += adv[i];
+      let x = 0, y = 0, a = 0;
+      if (mode === "col") y = d;
+      else if (mode === "arc" && it.arc) {
+        const R = Math.abs(it.arc) * H, th = d / R;
+        x = R * Math.sin(th); y = (it.arc > 0 ? 1 : -1) * R * (1 - Math.cos(th)); a = it.arc > 0 ? th : -th;
+      } else x = d;
+      const tilt = ((it.tilt ?? c.tilt) * (rnd(ii * 131 + i * 17, c.seed) - 0.5) * 2 * Math.PI) / 180;
+      return { G: G[i], x: cx + x * cs - y * sn, y: cy + x * sn + y * cs, rot: rot0 + a + tilt,
+        at: at0 ? at0[Math.min(i, at0.length - 1)] : base + (it.step || 0) * i };
+    });
+    return { px, units: out, box: [cx, cy, L, px * 1.15] };
+  }
+  // 一组字的 keys：[{ t, x, y, k, rot, glide, ease }]，到点往那儿挪（x、y 画面的几成）、变到 k 倍大、歪 rot 度，glide 秒里缓过去；
+  // 没写的数照上一条，头一条之前是这组字自己的 x、y，一倍大。字从嘴边冲出来、从烟囱里飘走都靠它
+  travel(it, t) {
+    let now = { x: it.x ?? 0.5, y: it.y ?? 0.5, k: 1, rot: 0 };
+    for (const q of it.keys) {
+      if (q.t > t + 1e-6) break;
+      const u = q.glide > 0 ? (EASE[q.ease] || EASE.out)(clamp((t - q.t) / q.glide)) : 1, next = { ...now };
+      for (const n of Object.keys(now)) if (typeof q[n] === "number") next[n] = now[n] + (q[n] - now[n]) * u;
+      now = next;
+    }
+    const a = (now.rot * Math.PI) / 180, cs = Math.cos(a) * now.k, sn = Math.sin(a) * now.k;
+    return { k: now.k, rot: a, at: (dx, dy, W, H) => [now.x * W + dx * cs - dy * sn, now.y * H + dx * sn + dy * cs] };
+  }
+  // 气泡：圆角框加一条尖尾巴，平涂带描边（flatPair）。框按这组横排的外框放大 pad，尾巴从框中心往 tip 那边伸出去
+  bubble(it, ii, L, W, H) {
+    if (this.bubbles.has(ii)) return this.bubbles.get(ii);
+    const b = it.bubble, S = H / 1080, [cx, cy0, bw0, bh0] = L.box, pad = (b.pad ?? 0.35) * L.px, more = (b.below || 0) * L.px, cy = cy0 + more / 2;
+    const bw = bw0 + pad * 2, bh = bh0 + pad * 1.4 + more, tip = Array.isArray(b.tip) ? [b.tip[0] * W, b.tip[1] * H] : [cx, cy + bh];
+    const x0 = Math.min(cx - bw / 2, tip[0]), x1 = Math.max(cx + bw / 2, tip[0]), y0 = Math.min(cy - bh / 2, tip[1]), y1 = Math.max(cy + bh / 2, tip[1]);
+    const ink = (b.ink ?? 4) * S, round = Math.max(1, 2 * S);
+    const path = (q, s) => {
+      const rx = cx - bw / 2 - x0, ry = cy - bh / 2 - y0, m = Math.min(bw, bh);
+      q.beginPath(); q.roundRect(rx * s, ry * s, bw * s, bh * s, m * 0.45 * s);
+      const dx = tip[0] - cx, dy = tip[1] - cy, dl = Math.hypot(dx, dy) || 1, ux = dx / dl, uy = dy / dl;
+      const bx = cx - x0 + ux * m * 0.25, by = cy - y0 + uy * m * 0.25, hw = m * 0.2;
+      let p1 = [bx - uy * hw, by + ux * hw], p2 = [bx + uy * hw, by - ux * hw];
+      const tp = [tip[0] - x0, tip[1] - y0];
+      // 尾巴跟圆角框同一个转向（不然重叠的那块按 nonzero 会挖空）：roundRect 在 y 朝下的画布上是顺时针，这个叉积为正
+      if ((tp[0] - p1[0]) * (p2[1] - p1[1]) - (tp[1] - p1[1]) * (p2[0] - p1[0]) < 0) [p1, p2] = [p2, p1];
+      q.moveTo(p1[0] * s, p1[1] * s); q.lineTo(tp[0] * s, tp[1] * s); q.lineTo(p2[0] * s, p2[1] * s); q.closePath();
+    };
+    const P = this.c.crayon ? new CrayonShape(this.r, { w: x1 - x0, h: y1 - y0, q: 1.5, g: 0.62 * S, ink: ink * 1.9, seed: 31 + ii, weave: 0.6, paint: (q, s) => { path(q, s); q.fill(); } })
+      : flatPair(this.r, x1 - x0, y1 - y0, ink, round, path);
+    const out = { P, x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0, tip };
+    this.bubbles.set(ii, out);
+    return out;
+  }
+  draw(f) {
+    const { r, W, H, t, F } = f, c = this.c;
+    r.setXf(f.xf(c.depth));
+    const [beat] = beatArc(F, c.track, this.spb, c.beat0, t, 0.22), k = solidK(f);
+    (c.items || []).forEach((it, ii) => {
+      if (it.to > 0 && t >= it.to) return;
+      const L = this.layout(it, ii, W, H), first = Math.min(...L.units.map((u) => u.at));
+      if (t < first) return;
+      const go = it.keys ? this.travel(it, t) : null;   // 整组字一路挪着、变大变小
+      if (it.bubble) {
+        const B = this.bubble(it, ii, L, W, H), a = t - first, sc = it.still ? 1 : easeOutBack(clamp(a / c.pop));
+        const bx = B.tip[0] + (B.x - B.tip[0]) * sc, by = B.tip[1] + (B.y - B.tip[1]) * sc, bc = flatCol(f, it.bubble.color || "#ffffff"), be = flatCol(f, it.bubble.edge || FLAT_INK);
+        if (sc > 0.01) { if (B.P.draw) B.P.draw(boilAt(t, ii), bx, by, B.w * sc, B.h * sc, 0, bc, be); else drawFlat(r, B.P, bx, by, B.w * sc, B.h * sc, 0, bc, be); }
+      }
+      const fill = flatCol(f, it.color || "#ffffff"), edge = flatCol(f, it.edge || FLAT_INK), outer = it.outer ? flatCol(f, it.outer) : null;
+      const shadow = it.shadow === false ? null : it.shadow ? flatCol(f, it.shadow) : shade(pc(f, "a"), 0.42).map((x) => x * k);
+      for (const u of L.units) {
+        const age = t - u.at;
+        if (age < 0 || !u.G.fill) continue;
+        // 蹦：从没有弹大；砸（enter: "slam"）：头一帧就到位、大四分之一，三帧里缩回原样
+        const slam = (it.enter || c.enter) === "slam";
+        let sc = it.still ? 1 : slam ? 1 + 0.25 * Math.pow(1 - clamp(age / 0.1), 1.6) : easeOutBack(clamp(age / c.pop));
+        if (!it.still && (!slam || age > 0.12)) sc *= 1 + c.pulse * beat;
+        if (go) sc *= go.k;
+        if (sc <= 0.01) continue;
+        const wob = it.still ? 0 : (slam ? 0.07 : 0.3) * Math.exp(-age / 0.1) * Math.sin(age * 38), rot = u.rot + wob + (go ? go.rot : 0), G = u.G.v ? { w: u.G.w, h: u.G.h, ...u.G.v[boilAt(t, L.units.indexOf(u))] } : u.G, w = G.w * sc, h = G.h * sc;
+        const top = G.out || G.sil, dd = L.px * 0.05 * sc, [ux, uy] = go ? go.at(u.x - L.box[0], u.y - L.box[1], W, H) : [u.x, u.y];
+        if (shadow) r.quad(top, "alpha", ux + dd, uy + dd * 1.15, w, h, rot, over(shadow, 1), 0);
+        if (G.out) r.quad(G.out, "alpha", ux, uy, w, h, rot, over(outer, 1), 0);
+        r.quad(G.sil, "alpha", ux, uy, w, h, rot, over(edge, 1), 0);
+        r.quad(G.fill, "alpha", ux, uy, w, h, rot, [fill[0], fill[1], fill[2], 1], 0);
+        if (G.weave) r.quad(G.weave, "alpha", ux, uy, w, h, rot, [1, 1, 1, 1], 0);
+      }
+    });
+  }
+}
+
+// 幕：整屏盖一层颜色，浓淡照时间表（keys：[{t, a, color}]，两条之间照直线变，最后一条以后照它；同一秒写两条就是一下切）。
+// 白闪、压到快全黑都用它；放在效果列表最后，盖住一切
+class Veil {
+  constructor(c) {
+    this.c = Object.assign({ keys: [] }, c);
+    this.keys = (this.c.keys || []).map((q, i) => ({ t: +q.t || 0, a: clamp(q.a ?? 0), col: hexOf(q.color || "#000000"), i }))
+      .sort((p, q) => p.t - q.t || p.i - q.i);
+  }
+  draw(f) {
+    const K = this.keys, t = f.t;
+    let i = -1;
+    while (i + 1 < K.length && K[i + 1].t <= t) i++;
+    if (i < 0) return;
+    const A = K[i], B = K[i + 1];
+    let a = A.a, col = A.col;
+    if (B && B.t > A.t) { const u = (t - A.t) / (B.t - A.t); a += (B.a - A.a) * u; col = mixc(A.col, B.col, u); }
+    if (a <= 0.002) return;
+    f.r.setXf(null);
+    f.r.quad(f.r.white, "alpha", f.W / 2, f.H / 2, f.W, f.H, 0, over(col, a), 0);
+  }
+}
+
 export const TYPES = {
   camera: Camera, sky: Sky, floor: Floor, ring: Ring, stars: Stars, beams: Beams, lightning: Lightning,
   sparks: Sparks, glints: Glints, impact: Impact, beep: Beep, glitch: Glitch, lyrics: Lyrics, title: Title, image: ImageBlock, panel: Panel,
+  figure: Figure, backdrop: Backdrop, starpop: StarPop, confetti: Confetti, halftone: Halftone, paper: Paper, words: Words, veil: Veil,
+  popper: Popper, crayonbg: CrayonBg, crayonburst: CrayonBurst, crayonsheet: CrayonSheet, garland: Garland,
+  torch: Torch, eyes: Eyes, snow: Snow, bigshadow: BigShadow, marks: Marks,
 };

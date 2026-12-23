@@ -37,7 +37,7 @@ DEMO_POP = os.path.join(DEMO_DIR, "示例_漫画块.json")
 BASE_JSON = os.path.join(LOCAL, "自查基准.json")
 BASE_DIR = os.path.join(LOCAL, "自查基准")
 DIFF_DIR = os.path.join(LOCAL, "自查_不一样")
-PATH_KEYS = {"file", "src", "audio", "lyrics"}
+PATH_KEYS = {"file", "src", "audio", "lyrics", "blinkSrc"}
 
 # 示例小歌四段（开头、主歌、副歌、收尾）各自中间那下底鼓之后 0.05 秒；主歌那张正赶上一下重击，副歌那张正砸下一句歌词
 TIMES = [4.05, 12.05, 20.05, 28.05]
@@ -47,7 +47,7 @@ WIPE_TIMES = [8.0, 16.0, 24.0]
 # 跟基准每个像素差在这么多以内算一样。打击感 0 的组不开抗锯齿，照旧逐字节比
 AA_TOL = 1
 # 每种效果除了默认以外的样子。schema.js 里加了新样子，要来这里补一行（「记」「比」会提醒漏了哪个）。
-STYLES = [("sky", "aurora"), ("sky", "sunset"), ("floor", "ridge"), ("ring", "spectrum"), ("ring", "halo"),
+STYLES = [("sky", "aurora"), ("sky", "sunset"), ("sky", "light"), ("floor", "ridge"), ("ring", "spectrum"), ("ring", "halo"),
           ("stars", "petal"), ("beams", "fan"), ("sparks", "stardust")]
 # 一首里两种画风那组：漫画块示例主歌起换成霓虹灯（斜切换过去，8.0 秒那张缝两边各是一种），副歌接着霓虹（爆开是霓虹换霓虹），
 # 收尾换回漫画块、把落下拿掉（段头那一帧直接换；24.0 秒那张上一句歌词还是霓虹灯的）。{第几段: {键: 值，None 是拿掉}}

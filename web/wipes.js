@@ -36,7 +36,7 @@ function sweep(axis, dir, lean) {
   return {
     lead: 0.15, dur: 0.34,
     ease: (u) => 1 - Math.pow(1 - u, 1.15),
-    mask(r, p, W, H) { const g = geom(p, W, H); r.quadPts(r.white, "alpha", g.quad(-4000, 0), [1, 1, 1, 1], 0); },
+    mask(r, p, W, H) { const g = geom(p, W, H); r.quadPts(r.white, "alpha", g.quad(-4000 * g.k, 0), [1, 1, 1, 1], 0); },
     neon(f, p, W, H, c, left) {
       const [Lu, Lv, map] = at(W, H), k = W / 1920, tilt = lean * Lv / 2;
       const s = -(tilt + ahead * k) + p * (Lu + 2 * tilt + (ahead + behind) * k);
@@ -142,6 +142,40 @@ const crack = {
   },
 };
 
+// ---- 涂满：一支看不见的粗蜡笔来回涂，把新的一段涂出来。先横着四笔从上到下来回扫，再竖着三笔补满。
+// 一笔拆成很多条细的（像笔头的一排毛）：每条伸得有长有短、粗细不一，靠边的几条缺着，所以边是毛的，头几笔之间露着旧画面，
+// 竖着那几笔再补上。box：[x, y, w, h, 歪几弧度]，只涂画面里这一块（换画纸上的一页也用它）
+export function scribble(r, p, box, seed = 1) {
+  const [X, Y, W, H, rot = 0] = box, cs = Math.cos(rot), sn = Math.sin(rot), cx = X + W / 2, cy = Y + H / 2;
+  const at = (x, y) => [cx + (x - W / 2) * cs - (y - H / 2) * sn, cy + (x - W / 2) * sn + (y - H / 2) * cs];
+  // 每笔 [横 1 / 竖 0, 从几成到几成（时间）, 正着 1 / 倒着 0, 这一笔的中线从哪斜到哪（占另一边的几成）, 多宽]
+  const S = [[1, 0, 0.2, 1, 0.1, 0.2, 0.36], [1, 0.16, 0.36, 0, 0.32, 0.44, 0.38], [1, 0.32, 0.52, 1, 0.54, 0.68, 0.4], [1, 0.48, 0.66, 0, 0.8, 0.92, 0.4],
+    [0, 0.62, 0.78, 1, 0.14, 0.2, 0.42], [0, 0.73, 0.89, 0, 0.44, 0.52, 0.42], [0, 0.84, 1, 1, 0.8, 0.86, 0.46]];
+  S.forEach(([hor, t0, t1, fwd, m0, m1, wide], k) => {
+    const u = Math.max(0, Math.min(1, (p - t0) / (t1 - t0)));
+    if (u <= 0) return;
+    const L = hor ? W : H, A = hor ? H : W, n = Math.max(10, Math.round((wide * A) / Math.max(5 * (r.h / 1080), A / 130))), lane = (wide * A) / n, e = u < 0.5 ? u * (1 + u) * 0.6667 : 1 - (1 - u) * (1.3333 - 0.6667 * u) * 1.0;
+    for (let i = 0; i < n; i++) {
+      const q = rnd(i, seed + k * 7), edge = Math.min(i, n - 1 - i) / n;
+      if (p < 0.985 && edge < 0.08 && q < 0.5 - edge * 5) continue;                    // 靠边的缺几条
+      const lead = (rnd(i >> 2, seed + k * 7 + 1) * 0.06 + q * 0.05), a = -0.03, b = Math.min(1.03, a + (1.12 + lead) * e - (1 - e) * lead);
+      if (b <= a) continue;
+      const o = (i + 0.5) * lane - (wide * A) / 2, th = lane * (0.62 + 0.4 * rnd(i, seed + k * 7 + 2)) * 0.62;
+      const mid = (s) => (m0 + (m1 - m0) * s) * A + o + Math.sin(s * 9 + k) * A * 0.006, s0 = fwd ? a : 1 - a, s1 = fwd ? b : 1 - b, y0 = mid(a), y1 = mid(b);
+      const P = hor ? [[s0 * L, y0 - th], [s1 * L, y1 - th], [s1 * L, y1 + th], [s0 * L, y0 + th]] : [[y0 - th, s0 * L], [y1 - th, s1 * L], [y1 + th, s1 * L], [y0 + th, s0 * L]];
+      r.quadPts(r.white, "alpha", P.map(([x, y]) => at(x, y)), [1, 1, 1, 1], 0);
+    }
+  });
+  if (p >= 0.999) r.quadPts(r.white, "alpha", [at(0, 0), at(W, 0), at(W, H), at(0, H)], [1, 1, 1, 1], 0);
+}
+const scrub = {
+  lead: 0.06, dur: 0.3,
+  ease: (u) => u,
+  mask(r, p, W, H) { scribble(r, p, [0, 0, W, H], 5); },
+  trim() {},
+  neon() {},
+};
+
 export const WIPES = {
   slash: sweep("x", 1, 0.34),     // a leaning cut, left to right
   slashL: sweep("x", -1, 0.34),   // right to left
@@ -149,4 +183,5 @@ export const WIPES = {
   rise: sweep("y", -1, 0.09),     // bottom to top
   burst,                          // a comic burst opening from the middle
   crack,                          // a jagged seam tearing open to both sides
+  scribble: scrub,                // a fat crayon scrubs the new section in: across, then down
 };
